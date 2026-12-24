@@ -510,6 +510,7 @@ function createApp() {
         prefix,
         suffix,
         reapply_rules,
+        ai_rewrite,
         status,
         destination_ids,
         allow_repost,
@@ -529,13 +530,94 @@ function createApp() {
         const updated = db.bulkSetSaved(cleanIds, action === 'save');
         return res.json({ ok: true, count: updated });
       }
+      if (action === 'ai_rewrite') {
+        const settings = db.getAllSettings();
+        if (!(settings.ai_api_key || '').trim()) {
+          return res
+            .status(400)
+            .json({ error: 'Chưa cấu hình AI API Key trong phần Cài đặt.' });
+        }
+        let count = 0;
+        let failed = 0;
+        let updatedQueuedJobs = 0;
+        const updatedPosts = [];
+        const errors = [];
+        const queuedJobs = db.listJobs({ status: 'queued', limit: 10000 });
+
+        for (let i = 0; i < cleanIds.length; i++) {
+          const id = cleanIds[i];
+          const post = db.getPostById(id);
+          if (!post) continue;
+          let editedText = null;
+          let lastErr = null;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              editedText = await rewriter.processPostText(post.original_text, {
+                mode: 'ai',
+                settings,
+                strictAi: true,
+              });
+              break;
+            } catch (err) {
+              lastErr = err;
+              if (String(err.message || '').includes('429') && attempt === 0) {
+                await new Promise((r) => setTimeout(r, 3000));
+                continue;
+              }
+              break;
+            }
+          }
+
+          if (editedText !== null) {
+            const updPost = db.updatePost(id, { edited_text: editedText });
+            count++;
+            updatedPosts.push({ id, edited_text: editedText });
+            for (const job of queuedJobs) {
+              if (job.post_id !== id) continue;
+              const dest = db.getDestinationById(job.destination_id);
+              if (dest && updPost) {
+                const finalText = await scheduler.buildFinalTextForDestination(
+                  updPost,
+                  dest,
+                  settings
+                );
+                db.updateJob(job.id, { final_text: finalText });
+                updatedQueuedJobs++;
+              }
+            }
+          } else {
+            failed++;
+            errors.push({ id, error: lastErr?.message || 'Lỗi AI' });
+          }
+
+          if (i + 1 < cleanIds.length) {
+            await new Promise((r) => setTimeout(r, 300));
+          }
+        }
+
+        return res.json({
+          ok: true,
+          count,
+          failed,
+          updatedPosts,
+          updatedQueuedJobs,
+          errors,
+        });
+      }
       if (action === 'edit') {
         const settings = db.getAllSettings();
+        const queuedJobs = db.listJobs({ status: 'queued', limit: 10000 });
         let count = 0;
         for (const id of cleanIds) {
           const post = db.getPostById(id);
           if (!post) continue;
-          let text = reapply_rules
+          let text = ai_rewrite
+            ? await rewriter.processPostText(post.original_text, {
+                mode: 'ai',
+                settings,
+                strictAi: true,
+              })
+            : reapply_rules
             ? await rewriter.processPostText(post.original_text, {
                 mode: 'rule',
                 settings,
@@ -550,10 +632,22 @@ function createApp() {
           if (suffix && String(suffix).trim()) {
             text = `${text}\n\n${String(suffix).trim()}`;
           }
-          db.updatePost(id, {
+          const updPost = db.updatePost(id, {
             edited_text: text,
             status: status || post.status,
           });
+          for (const job of queuedJobs) {
+            if (job.post_id !== id) continue;
+            const dest = db.getDestinationById(job.destination_id);
+            if (dest && updPost) {
+              const finalText = await scheduler.buildFinalTextForDestination(
+                updPost,
+                dest,
+                settings
+              );
+              db.updateJob(job.id, { final_text: finalText });
+            }
+          }
           count++;
         }
         return res.json({ ok: true, count });

@@ -1375,12 +1375,57 @@ document.getElementById('btn-bulk-delete').onclick = async () => {
   toast(`Đã xóa ${r.count} bài viết.`);
 };
 
+document.getElementById('btn-bulk-ai-rewrite').onclick = async () => {
+  const ids = Array.from(state.selectedPostIds);
+  if (!ids.length) return toast('Chưa chọn bài viết nào!');
+  if (!confirm(`Dùng AI viết lại ${ids.length} bài viết đã chọn?`)) return;
+
+  const btn = document.getElementById('btn-bulk-ai-rewrite');
+  const origLabel = btn.textContent;
+  btn.disabled = true;
+
+  let doneCount = 0;
+  let successCount = 0;
+  let failCount = 0;
+  const batchSize = 3;
+
+  try {
+    for (let i = 0; i < ids.length; i += batchSize) {
+      const batch = ids.slice(i, i + batchSize);
+      btn.textContent = `🤖 Đang viết ${Math.min(i + batch.length, ids.length)}/${ids.length}...`;
+      const r = await api('/api/posts/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'ai_rewrite', ids: batch }),
+      });
+      doneCount += batch.length;
+      successCount += r.count || 0;
+      failCount += r.failed || 0;
+      for (const up of r.updatedPosts || []) {
+        const ta = document.getElementById(`edited-${up.id}`);
+        if (ta) ta.value = up.edited_text;
+      }
+    }
+    clearBulkSelection();
+    await loadPosts(false);
+    await loadQueue();
+    toast(
+      `AI đã viết lại ${successCount}/${doneCount} bài${failCount ? ` (${failCount} bài lỗi)` : ''}.`
+    );
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origLabel;
+  }
+};
+
 document.getElementById('btn-bulk-edit').onclick = () => {
   const ids = Array.from(state.selectedPostIds);
   if (!ids.length) return toast('Chưa chọn bài viết nào!');
   openModal(
     `Sửa hàng loạt (${ids.length} bài)`,
     `<form id="form-bulk-edit">
+      <div class="form-group"><label class="switch-label"><input type="checkbox" id="bulk-ai-rewrite" /><span>🤖 Viết lại nội dung bằng AI (+ gắn liên hệ & hashtag khu vực)</span></label></div>
       <div class="form-group"><label class="switch-label"><input type="checkbox" id="bulk-reapply" /><span>Áp dụng lại quy tắc (xóa SĐT/tên cũ, gắn liên hệ & hashtag khu vực)</span></label></div>
       <div class="form-row">
         <div class="form-group"><label>Tìm chữ (tùy chọn)</label><input class="input" id="bulk-find" /></div>
@@ -1398,6 +1443,7 @@ document.getElementById('btn-bulk-edit').onclick = () => {
       body: JSON.stringify({
         action: 'edit',
         ids,
+        ai_rewrite: document.getElementById('bulk-ai-rewrite').checked,
         reapply_rules: document.getElementById('bulk-reapply').checked,
         find: document.getElementById('bulk-find').value,
         replace: document.getElementById('bulk-replace').value,
@@ -1408,6 +1454,7 @@ document.getElementById('btn-bulk-edit').onclick = () => {
     closeModal();
     clearBulkSelection();
     await loadPosts(false);
+    await loadQueue();
     toast(`Đã sửa ${r.count} bài viết.`);
   };
 };

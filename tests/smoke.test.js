@@ -731,6 +731,11 @@ async function runTests() {
   assert.strictEqual(dupClusterTest.clusters[0].duplicates[0].id, 200);
   console.log('   OK: Smart BĐS duplicate detector passed.');
 
+  const cleanedMd = rewriter.stripMarkdownForFacebook(
+    '### **BÁN ĐẤT**\n* **Diện tích**: 100m2\n#phuochai'
+  );
+  assert.strictEqual(cleanedMd, 'BÁN ĐẤT\n• Diện tích: 100m2\n#phuochai');
+
   db.closeDb();
   fs.rmSync(tmpPortDb, { force: true });
   console.log('   OK: Portable path normalization passed.');

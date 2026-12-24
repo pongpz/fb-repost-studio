@@ -228,6 +228,15 @@ function applyRuleEdits(text, settings = {}, destination = null) {
   return out.trim();
 }
 
+function stripMarkdownForFacebook(text) {
+  return String(text || '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/^\s*\*\s+/gm, '• ')
+    .trim();
+}
+
 async function rewriteWithAI(text, settings = {}) {
   const apiKey = (settings.ai_api_key || '').trim();
   if (!apiKey) {
@@ -235,9 +244,10 @@ async function rewriteWithAI(text, settings = {}) {
   }
 
   const provider = settings.ai_provider || 'gemini';
-  const promptBase =
+  const promptBase = `${
     settings.ai_prompt ||
-    'Hãy viết lại nhẹ nhàng bài viết Facebook sau bằng tiếng Việt tự nhiên, giữ nguyên ý chính và thông tin liên hệ.';
+    'Hãy viết lại nhẹ nhàng bài viết Facebook sau bằng tiếng Việt tự nhiên, giữ nguyên ý chính và thông tin liên hệ.'
+  } Không dùng ký tự định dạng Markdown như **in đậm** hay dấu * đầu dòng.`;
   const fullPrompt = `${promptBase}\n\n---\n${text}`;
 
   const controller = new AbortController();
@@ -289,7 +299,7 @@ async function rewriteWithAI(text, settings = {}) {
         if (!candidateText) {
           throw new Error('Gemini API không trả về nội dung.');
         }
-        return candidateText;
+        return stripMarkdownForFacebook(candidateText);
       }
       throw lastErr || new Error('Gemini API không khả dụng.');
     }
@@ -326,7 +336,7 @@ async function rewriteWithAI(text, settings = {}) {
     if (!content) {
       throw new Error('AI API không trả về nội dung.');
     }
-    return content;
+    return stripMarkdownForFacebook(content);
   } finally {
     clearTimeout(timer);
   }
@@ -394,6 +404,7 @@ module.exports = {
   isRealEstatePost,
   stripTrailingContactAndTags,
   detectLocationHashtags,
+  stripMarkdownForFacebook,
   applyRuleEdits,
   rewriteWithAI,
   processPostText,
