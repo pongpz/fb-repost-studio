@@ -1208,7 +1208,7 @@ function openUpdateModal(info) {
   const localSha = info?.local?.shortSha || 'chưa rõ';
   const remoteSha = info?.remote?.shortSha || 'chưa rõ';
   const remoteMsg = info?.remote?.message || '';
-  const remoteDate = info?.remote?.date ? fmtTime(info.remote.date) : '';
+  const remoteDate = info?.remote?.date ? new Date(info.remote.date).toLocaleString('vi-VN') : '';
 
   openModal(
     '🔄 Cập nhật FB Repost Studio',
