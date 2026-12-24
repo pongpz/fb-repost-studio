@@ -672,6 +672,7 @@ function createApp() {
       const editedText = await rewriter.processPostText(post.original_text, {
         mode,
         settings,
+        strictAi: mode === 'ai',
       });
       const updated = db.updatePost(post.id, { edited_text: editedText });
       res.json(updated);
@@ -967,7 +968,7 @@ function createApp() {
       const settings = db.getAllSettings();
       const result = await rewriter.processPostText(
         text || 'Xin chào mọi người, hôm nay shop về nhiều mẫu mới lắm ạ!',
-        { mode: mode || 'rule', settings }
+        { mode: mode || 'rule', settings, strictAi: mode === 'ai' }
       );
       res.json({ result });
     } catch (err) {

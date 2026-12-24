@@ -245,36 +245,53 @@ async function rewriteWithAI(text, settings = {}) {
 
   try {
     if (provider === 'gemini') {
-      const model = (settings.ai_model || 'gemini-2.5-flash').trim();
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        model
-      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const configuredModel = (settings.ai_model || 'gemini-3.5-flash-lite').trim();
+      const candidates = Array.from(
+        new Set([
+          configuredModel,
+          'gemini-3.5-flash-lite',
+          'gemini-3.5-flash',
+          'gemini-flash-latest',
+        ])
+      );
+      let lastErr = null;
+      for (let i = 0; i < candidates.length; i++) {
+        const model = candidates[i];
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          model
+        )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: fullPrompt }] }],
-        }),
-      });
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: fullPrompt }] }],
+          }),
+        });
 
-      if (!res.ok) {
-        const errText = await res.text();
-        throw new Error(`Gemini API lỗi ${res.status}: ${errText.slice(0, 200)}`);
+        if (!res.ok) {
+          const errText = await res.text();
+          lastErr = new Error(`Gemini API lỗi ${res.status}: ${errText.slice(0, 200)}`);
+          if (res.status === 404 && i < candidates.length - 1) {
+            continue;
+          }
+          throw lastErr;
+        }
+
+        const data = await res.json();
+        const candidateText =
+          data?.candidates?.[0]?.content?.parts
+            ?.map((p) => p.text || '')
+            .join('')
+            .trim() || '';
+
+        if (!candidateText) {
+          throw new Error('Gemini API không trả về nội dung.');
+        }
+        return candidateText;
       }
-
-      const data = await res.json();
-      const candidateText =
-        data?.candidates?.[0]?.content?.parts
-          ?.map((p) => p.text || '')
-          .join('')
-          .trim() || '';
-
-      if (!candidateText) {
-        throw new Error('Gemini API không trả về nội dung.');
-      }
-      return candidateText;
+      throw lastErr || new Error('Gemini API không khả dụng.');
     }
 
     // OpenAI-compatible
@@ -317,7 +334,7 @@ async function rewriteWithAI(text, settings = {}) {
 
 async function processPostText(
   originalText,
-  { mode = 'rule', settings = null, destination = null } = {}
+  { mode = 'rule', settings = null, destination = null, strictAi = false } = {}
 ) {
   const cfg = settings || db.getAllSettings();
   const baseText = String(originalText || '');
@@ -342,6 +359,9 @@ async function processPostText(
         'rewriter',
         `AI viết lại thất bại (${err.message}), tự động chuyển sang sửa theo quy tắc.`
       );
+      if (strictAi) {
+        throw err;
+      }
       workingText = baseText;
     }
   }

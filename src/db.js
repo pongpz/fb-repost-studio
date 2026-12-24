@@ -14,7 +14,7 @@ let db = null;
 const DEFAULT_SETTINGS = {
   ai_provider: 'gemini',
   ai_api_key: '',
-  ai_model: 'gemini-2.5-flash',
+  ai_model: 'gemini-3.5-flash-lite',
   ai_base_url: 'https://api.openai.com/v1',
   ai_prompt:
     'Hãy viết lại nhẹ nhàng bài viết Facebook sau bằng tiếng Việt tự nhiên, giữ nguyên ý chính, thông tin quan trọng, số điện thoại/liên hệ (nếu có) và cảm xúc, chỉ thay đổi cách diễn đạt để tránh trùng lặp. Không thêm lời giải thích, chỉ trả về nội dung bài viết.',
@@ -195,6 +195,13 @@ function initDb(customDbPath = null) {
   );
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
     insertSetting.run(k, String(v));
+  }
+  try {
+    db.exec(
+      "UPDATE settings SET value = 'gemini-3.5-flash-lite' WHERE key = 'ai_model' AND value IN ('gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash')"
+    );
+  } catch {
+    // ignore
   }
 
   try {
