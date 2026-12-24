@@ -1,0 +1,380 @@
+const db = require('./db');
+
+function expandSpintax(text) {
+  if (!text) return '';
+  let result = String(text);
+  let guard = 0;
+  const regex = /\{([^{}]+)\}/g;
+  while (regex.test(result) && guard < 10) {
+    result = result.replace(regex, (_, group) => {
+      const options = group.split('|');
+      return options[Math.floor(Math.random() * options.length)] || '';
+    });
+    guard++;
+  }
+  return result;
+}
+
+function normalizeWhitespace(text) {
+  return String(text || '')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function removeDiacritics(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D');
+}
+
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function stripTrailingContactAndTags(text, namesCsv = '') {
+  let out = String(text || '');
+
+  // Strip trailing Facebook UI noise
+  out = out.replace(
+    /(\s*(?:…|\.\.\.)?\s*(?:Xem thêm|See more|Ẩn bớt|See less))+$/gi,
+    ''
+  );
+
+  // Strip trailing hashtags at the end of the post
+  out = out.replace(/(\s*#[\p{L}\p{N}_]+)+\s*$/gu, '').trim();
+
+  const namesList = String(namesCsv || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const nameAlts = [];
+  for (const n of namesList) {
+    nameAlts.push(escapeRegex(n.toLowerCase()));
+    const plain = removeDiacritics(n.toLowerCase());
+    if (plain !== n.toLowerCase()) nameAlts.push(escapeRegex(plain));
+  }
+  const namePattern = nameAlts.length > 0 ? nameAlts.join('|') : null;
+
+  const phoneRegex =
+    /(?:0|\+?84)[\s.\-]?\d{2,3}[\s.\-]?\d{3}[\s.\-]?\d{3,4}/i;
+  const contactCueRegex =
+    /(?:^|[\s\-–—|,.:;])(?:lh|liên hệ|lien he|zalo|call|sđt|sdt|đt|dt|hotline|gặp|gap)\b/i;
+
+  const lines = out.split(/\r?\n/);
+  let inspected = 0;
+  while (lines.length > 0 && inspected < 4) {
+    const rawLine = lines[lines.length - 1];
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      lines.pop();
+      continue;
+    }
+    inspected++;
+
+    const lower = trimmed.toLowerCase();
+    const hasPhone = phoneRegex.test(trimmed);
+    const hasName = namePattern
+      ? new RegExp(`(?:^|\\s)(?:${namePattern})(?:\\s|$|[.,!?;:])`, 'i').test(
+          lower
+        )
+      : false;
+    const hasCue = contactCueRegex.test(lower);
+
+    if (hasPhone || (hasName && (hasCue || trimmed.length <= 40 || /\b(?:nắm chủ|lv chủ|làm việc chủ|chủ gửi|chính chủ|đất biển)\b/i.test(lower)))) {
+      // Check if contact starts the line (ignoring leading emojis/symbols)
+      const startsWithContact =
+        /^(?:[^\p{L}\p{N}]*\s)*(?:lh|liên hệ|lien he|zalo|call|sđt|sdt|đt|dt|hotline|em\s+|(?:0|\+?84)[\s.\-]?\d)/iu.test(
+          trimmed
+        ) ||
+        (namePattern &&
+          new RegExp(
+            `^(?:[^\\p{L}\\p{N}]*\\s)*(?:${namePattern})\\b`,
+            'iu'
+          ).test(trimmed));
+
+      if (startsWithContact) {
+        lines.pop();
+        continue;
+      }
+
+      // Mid-line contact at the end: strip from separator/cue/phone to end
+      const midCut = rawLine.search(
+        /(?:\s*[\-–—|,]\s*)?(?:lh|liên hệ|lien he|zalo|call|sđt|sdt|hotline|(?:0|\+?84)[\s.\-]?\d{2,3}[\s.\-]?\d{3}[\s.\-]?\d{3,4})/i
+      );
+      if (midCut > 0) {
+        lines[lines.length - 1] = rawLine.slice(0, midCut).trimEnd();
+      } else {
+        lines.pop();
+      }
+      continue;
+    }
+
+    break;
+  }
+
+  out = lines.join('\n').trim();
+  // Strip any stray trailing hashtags exposed after removing contact line
+  out = out.replace(/(\s*#[\p{L}\p{N}_]+)+\s*$/gu, '').trim();
+  return out;
+}
+
+function detectLocationHashtags(text, settings = {}) {
+  const norm = removeDiacritics(text).toLowerCase();
+
+  // Priority 1: Phước Hải (must be checked before Đất Đỏ because some posts say "Phước Hải - Đất Đỏ")
+  if (/\bphuoc\s*hai\b|phuochai/.test(norm)) {
+    return (settings.hashtags_phuoc_hai || '').trim();
+  }
+
+  // Priority 2: Đất Đỏ
+  if (/\bdat\s*do\b|datdo/.test(norm)) {
+    return (settings.hashtags_dat_do || '').trim();
+  }
+
+  // Priority 3: Other locations
+  const areaDict = [
+    [/\blong\s*hai\b/, '#longhai'],
+    [/\blong\s*dien\b/, '#longdien'],
+    [/\bba\s*ria\b/, '#baria'],
+    [/\bvung\s*tau\b/, '#vungtau'],
+    [/\bho\s*tram\b/, '#hotram'],
+    [/\bxuyen\s*moc\b/, '#xuyenmoc'],
+    [/\bchau\s*duc\b/, '#chauduc'],
+    [/\bphu\s*my\b/, '#phumy'],
+    [/\bloc\s*an\b/, '#locan'],
+    [/\bbinh\s*chau\b/, '#binhchau'],
+    [/\blong\s*tan\b/, '#longtan'],
+    [/\blang\s*dai\b/, '#langdai'],
+  ];
+
+  const matched = [];
+  for (const [re, tag] of areaDict) {
+    if (re.test(norm)) matched.push(tag);
+  }
+  const baseOther = (settings.hashtags_other || '').trim().split(/\s+/).filter(Boolean);
+  return Array.from(new Set([...matched, ...baseOther])).join(' ');
+}
+
+function applyRuleEdits(text, settings = {}, destination = null) {
+  const rawTextForLocation = String(text || '');
+  let out = rawTextForLocation;
+
+  const rules = db.safeJsonParse(settings.rule_replacements_json || '[]', []);
+  if (Array.isArray(rules)) {
+    for (const rule of rules) {
+      if (!rule || !rule.find) continue;
+      const replaceVal = rule.replace !== undefined ? String(rule.replace) : '';
+      out = out.split(String(rule.find)).join(replaceVal);
+    }
+  }
+
+  if (
+    (settings.contact_replacement || '').trim() ||
+    (settings.strip_phone_and_names || '').trim()
+  ) {
+    out = stripTrailingContactAndTags(
+      out,
+      settings.strip_phone_and_names || ''
+    );
+  }
+
+  out = normalizeWhitespace(out);
+
+  const prefix = expandSpintax(settings.default_prefix || '').trim();
+  if (prefix && !out.startsWith(prefix)) {
+    out = out ? `${prefix}\n\n${out}` : prefix;
+  }
+
+  const contactReplacement = expandSpintax(
+    settings.contact_replacement || ''
+  ).trim();
+  if (contactReplacement && !out.includes(contactReplacement)) {
+    out = out ? `${out}\n${contactReplacement}` : contactReplacement;
+  }
+
+  const globalFooter = expandSpintax(settings.default_footer || '').trim();
+  if (globalFooter && !out.includes(globalFooter)) {
+    out = out ? `${out}\n\n${globalFooter}` : globalFooter;
+  }
+
+  const destFooter = expandSpintax(destination?.footer_text || '').trim();
+  if (destFooter && !out.includes(destFooter)) {
+    out = out ? `${out}\n\n${destFooter}` : destFooter;
+  }
+
+  const areaHashtags = detectLocationHashtags(rawTextForLocation, settings);
+  const extraHashtags = expandSpintax(settings.default_hashtags || '').trim();
+  const combinedTags = Array.from(
+    new Set(
+      `${areaHashtags} ${extraHashtags}`
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+    )
+  ).join(' ');
+
+  if (combinedTags) {
+    const blankLines = Math.min(
+      5,
+      Math.max(2, Number(settings.hashtag_blank_lines) || 3)
+    );
+    const gap = '\n'.repeat(blankLines);
+    out = out ? `${out}${gap}${combinedTags}` : combinedTags;
+  }
+
+  return out.trim();
+}
+
+async function rewriteWithAI(text, settings = {}) {
+  const apiKey = (settings.ai_api_key || '').trim();
+  if (!apiKey) {
+    throw new Error('Chưa cấu hình AI API Key trong phần Cài đặt.');
+  }
+
+  const provider = settings.ai_provider || 'gemini';
+  const promptBase =
+    settings.ai_prompt ||
+    'Hãy viết lại nhẹ nhàng bài viết Facebook sau bằng tiếng Việt tự nhiên, giữ nguyên ý chính và thông tin liên hệ.';
+  const fullPrompt = `${promptBase}\n\n---\n${text}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+
+  try {
+    if (provider === 'gemini') {
+      const model = (settings.ai_model || 'gemini-2.5-flash').trim();
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: fullPrompt }] }],
+        }),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`Gemini API lỗi ${res.status}: ${errText.slice(0, 200)}`);
+      }
+
+      const data = await res.json();
+      const candidateText =
+        data?.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text || '')
+          .join('')
+          .trim() || '';
+
+      if (!candidateText) {
+        throw new Error('Gemini API không trả về nội dung.');
+      }
+      return candidateText;
+    }
+
+    // OpenAI-compatible
+    const baseUrl = (
+      settings.ai_base_url || 'https://api.openai.com/v1'
+    ).replace(/\/+$/, '');
+    const model = (settings.ai_model || 'gpt-4o-mini').trim();
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: promptBase },
+          { role: 'user', content: text },
+        ],
+        temperature: 0.7,
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`AI API lỗi ${res.status}: ${errText.slice(0, 200)}`);
+    }
+
+    const data = await res.json();
+    const content = data?.choices?.[0]?.message?.content?.trim() || '';
+    if (!content) {
+      throw new Error('AI API không trả về nội dung.');
+    }
+    return content;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function processPostText(
+  originalText,
+  { mode = 'rule', settings = null, destination = null } = {}
+) {
+  const cfg = settings || db.getAllSettings();
+  const baseText = String(originalText || '');
+
+  if (mode === 'none') {
+    const destFooter = expandSpintax(destination?.footer_text || '').trim();
+    if (destFooter && !baseText.includes(destFooter)) {
+      return normalizeWhitespace(
+        baseText ? `${baseText}\n\n${destFooter}` : destFooter
+      );
+    }
+    return normalizeWhitespace(baseText);
+  }
+
+  let workingText = baseText;
+  if (mode === 'ai' && baseText.trim().length > 0) {
+    try {
+      workingText = await rewriteWithAI(baseText, cfg);
+    } catch (err) {
+      db.addLog(
+        'warn',
+        'rewriter',
+        `AI viết lại thất bại (${err.message}), tự động chuyển sang sửa theo quy tắc.`
+      );
+      workingText = baseText;
+    }
+  }
+
+  return applyRuleEdits(workingText, cfg, destination);
+}
+
+function isRealEstatePost(text) {
+  const norm = removeDiacritics(text).toLowerCase();
+  if (!norm.trim()) return false;
+
+  const groups = [
+    /\b(dt|dien tich|ngang\s*\d|\d+\s*x\s*\d+)\b|\d+[.,]?\d*\s*(m2|ha|hecta|sao|mau)\b/i,
+    /\b(tho cu|full tc|\d+\s*tc|quy hoach|so hong|so do|so san|phan lo|tach thua|dat o)\b/i,
+    /\b(mat tien|duong nhua|truc chinh|tinh lo|quoc lo|lo goc|2 mat tien|cach bien|view nui|view bien|no hau|tai dinh cu)\b/i,
+    /\b(ban dat|dat nen|nha vuon|dat bien|dat sao|dat mau|homestay|dat vuon|ban nha|can ban|ban gap|chu ngop|ha gia|xa gap|cho thue|vuon xoai|vuon mit)\b/i,
+    /\b(gia\s*(chi\s*)?\d|\d+[.,x]?\d*\s*ty|\d+\s*tr\/m2|\d+\s*trieu\/m2|thuong luong|tl)\b/i,
+  ];
+
+  let score = 0;
+  for (const re of groups) {
+    if (re.test(norm)) score++;
+  }
+  return score >= 2;
+}
+
+module.exports = {
+  expandSpintax,
+  removeDiacritics,
+  isRealEstatePost,
+  stripTrailingContactAndTags,
+  detectLocationHashtags,
+  applyRuleEdits,
+  rewriteWithAI,
+  processPostText,
+};

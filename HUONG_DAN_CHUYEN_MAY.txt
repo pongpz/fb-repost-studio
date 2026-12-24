@@ -1,0 +1,18 @@
+HUONG DAN CHUYEN TOOL & DU LIEU SANG MAY WINDOWS MOI
+====================================================
+
+1. Cai dat moi truong tren may moi:
+   - Cai Node.js 24 LTS (hoac >= 22.13): https://nodejs.org/
+   - Cai Google Chrome: https://www.google.com/chrome/
+
+2. Giai nen file ZIP:
+   - Giai nen thu muc "Tool đăng bài" vao bat ky o dia nao (vi du: D:\Tool đăng bài hoac E:\Tool đăng bài).
+
+3. Khoi phuc duong dan & dang nhap Facebook:
+   - Mo thu muc "Tool đăng bài", bam dup vao file: Cai_Dat_May_Moi.bat
+   - Script se tu dong cap nhat duong dan anh/profile theo thu muc moi va nap lai cookie dang nhap cho cac tai khoan Facebook.
+
+4. Mo tool su dung:
+   - Bam dup vao file Mo_Tool.vbs
+   - Giao dien web se tu mo tai http://localhost:3456 (icon chay ngam o System Tray goc duoi man hinh).
+   - Muon tat tool hoan toan: bam chuot phai vao icon System Tray chon Tat, hoac bam dup Tat_Tool.bat.

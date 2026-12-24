@@ -1,0 +1,687 @@
+process.env.DISABLE_WIN_NOTIFY = '1';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { chromium } = require('playwright');
+
+const db = require('../src/db');
+const rewriter = require('../src/rewriter');
+const human = require('../src/human');
+const scraper = require('../src/scraper');
+const poster = require('../src/poster');
+const scheduler = require('../src/scheduler');
+const imageFilter = require('../src/imageFilter');
+
+async function runTests() {
+  console.log('1. Testing SQLite database & deduplication...');
+  const tmpDb = path.join(os.tmpdir(), `fb_repost_test_${Date.now()}.db`);
+  db.initDb(tmpDb);
+
+  const acc = db.createAccount({ name: 'Test Acc', role: 'both' });
+  assert.ok(acc.id > 0);
+
+  const src = db.createSource({
+    name: 'Test Source',
+    url: 'https://www.facebook.com/test',
+    reader_account_id: acc.id,
+  });
+  assert.ok(src.id > 0);
+
+  const dest = db.createDestination({
+    name: 'Test Page',
+    type: 'page',
+    url: 'https://www.facebook.com/testpage',
+    account_id: acc.id,
+  });
+  assert.ok(dest.id > 0);
+
+  const p1 = db.createPost({
+    source_id: src.id,
+    external_key: 'url:https://www.facebook.com/test/posts/123',
+    original_text: 'Bài viết gốc',
+    edited_text: 'Bài viết đã sửa',
+  });
+  assert.ok(p1.id > 0);
+
+  let dupCaught = false;
+  try {
+    db.createPost({
+      source_id: src.id,
+      external_key: 'url:https://www.facebook.com/test/posts/123',
+      original_text: 'Trùng',
+    });
+  } catch {
+    dupCaught = true;
+  }
+  assert.strictEqual(dupCaught, true, 'Duplicate external_key should throw');
+
+  const j1 = db.createOrGetJob({
+    post_id: p1.id,
+    destination_id: dest.id,
+    final_text: 'Hello',
+  });
+  const j2 = db.createOrGetJob({
+    post_id: p1.id,
+    destination_id: dest.id,
+    final_text: 'Hello',
+  });
+  assert.strictEqual(j1.id, j2.id, 'Job deduplication should return same job');
+
+  const dest2 = db.createDestination({
+    name: 'Test Dest 2',
+    type: 'profile',
+    url: '',
+    account_id: acc.id,
+  });
+  const reassigned = db.reassignJobToDestination(j1.id, dest2.id, 'Reassigned text');
+  assert.strictEqual(reassigned.destination_id, dest2.id);
+  assert.strictEqual(reassigned.final_text, 'Reassigned text');
+
+  assert.strictEqual(
+    poster.stripGroupSearchSymbols('MUA BÁN BẤT ĐỘNG SẢN BÀ RỊA VŨNG TÀU ✓⃝'),
+    'MUA BÁN BẤT ĐỘNG SẢN BÀ RỊA VŨNG TÀU'
+  );
+  assert.strictEqual(
+    poster.stripGroupSearchSymbols('Bất Động Sản Bà Rịa Vũng Tàu ✅'),
+    'Bất Động Sản Bà Rịa Vũng Tàu'
+  );
+  assert.strictEqual(poster.isOnHomeFeedUrl('https://www.facebook.com/'), true);
+  assert.strictEqual(poster.isOnHomeFeedUrl('https://www.facebook.com/home.php?sk=h_chr'), true);
+  assert.strictEqual(poster.isOnHomeFeedUrl('https://www.facebook.com/post/create'), false);
+
+  assert.strictEqual(db.bulkSetSaved([p1.id], 1), 1);
+  assert.strictEqual(db.getPostById(p1.id).is_saved, 1);
+  assert.strictEqual(db.bulkDeletePosts([p1.id]), 1);
+  assert.strictEqual(db.getPostById(p1.id), undefined);
+
+  const fixedNow = new Date(2026, 11, 12, 15, 0, 0);
+  assert.strictEqual(scraper.parseFacebookDate('2 giờ', fixedNow), '2026-12-12');
+  assert.strictEqual(scraper.parseFacebookDate('3 giờ, 3 giờ trước', fixedNow), '2026-12-12');
+  assert.strictEqual(scraper.parseFacebookDate('4h', fixedNow), '2026-12-12');
+  assert.strictEqual(scraper.parseFacebookDate('3g', fixedNow), '2026-12-12');
+  assert.strictEqual(scraper.parseFacebookDate('45p ·', fixedNow), '2026-12-12');
+  assert.strictEqual(scraper.parseFacebookDate('1 ngày', fixedNow), '2026-12-11');
+  assert.strictEqual(scraper.parseFacebookDate('2 ngày', fixedNow), '2026-12-10');
+  assert.strictEqual(scraper.parseFacebookDate('Hôm qua lúc 10:00', fixedNow), '2026-12-11');
+  assert.strictEqual(scraper.parseFacebookDate('5 tháng 12, 2026', fixedNow), '2026-12-05');
+  assert.strictEqual(scraper.parseFacebookDate('December 10, 2026', fixedNow), '2026-12-10');
+  assert.strictEqual(scraper.parseFacebookDate('DT 320M2 - ngang 10.5M x32M - Full thổ cư', fixedNow), '');
+  assert.strictEqual(scraper.parseFacebookDate('NGANG 10x20M - 200m2 Full thổ cư', fixedNow), '');
+  assert.strictEqual(scraper.parseFacebookDate('Cách biển chỉ 5 phút', fixedNow), '');
+
+  const store = scraper.createStoryDateStore();
+  scraper.extractStoryMetaFromJson(
+    {
+      creation_time: 1797566800,
+      url: 'https://www.facebook.com/demoland1010/posts/pfbid028KqpuQvbn9m42sHgm9NeD',
+      message: { text: 'MẶT TIỀN NGUYỄN CHÍ THANH - TT LONG HẢI' },
+    },
+    store
+  );
+  assert.strictEqual(
+    scraper.lookupStoryDate(store, 'https://www.facebook.com/demoland1010/posts/pfbid028KqpuQvbn9m42sHgm9NeD', ''),
+    '2026-12-18'
+  );
+  assert.strictEqual(
+    scraper.lookupStoryDate(store, '', 'MẶT TIỀN NGUYỄN CHÍ THANH - TT LONG HẢI'),
+    '2026-12-18'
+  );
+
+  assert.strictEqual(
+    rewriter.isRealEstatePost('1 mẫu 2 biển Phước Hải - phân lô tách thửa quá ok ạ Giá chỉ 2x tỷ'),
+    true
+  );
+  assert.strictEqual(
+    rewriter.isRealEstatePost('500k nhạc lộn xộn Chờ iu Chill Phước Hải tuyệt zời cuối tuần ạ'),
+    false
+  );
+  assert.strictEqual(
+    rewriter.isRealEstatePost('Đừng sống quá tùy tiện với những thứ có tính tích lũy.'),
+    false
+  );
+
+  const pSearch = db.createPost({
+    source_id: src.id,
+    external_key: 'url:https://www.facebook.com/test/posts/search1',
+    original_text: 'BÁN ĐẤT THỊ TRẤN PHƯỚC HẢI 1000M2 GIÁ 2 TỶ',
+    edited_text: 'BÁN ĐẤT THỊ TRẤN PHƯỚC HẢI 1000M2 GIÁ 2 TỶ',
+    is_saved: 1,
+  });
+  const searchRes = db.listPosts({ saved: 'saved', search: 'phuoc hai 1000m2', returnTotal: true });
+  assert.strictEqual(searchRes.total, 1);
+  assert.strictEqual(searchRes.items[0].id, pSearch.id);
+
+  const { todayYmd, startIso, endIso } = db.getLocalDayBoundsIso();
+  assert.ok(db.getTodayPostByKeyOrHash(pSearch.external_key, pSearch.content_hash, todayYmd, startIso, endIso));
+  const pOldImport = db.createPost({
+    source_id: null,
+    external_key: 'import:old_1',
+    original_text: 'BÁN ĐẤT ĐỎ 500M2 GIÁ 1 TỶ',
+    edited_text: 'BÁN ĐẤT ĐỎ 500M2 GIÁ 1 TỶ',
+    is_saved: 1,
+  });
+  assert.strictEqual(
+    db.getTodayPostByKeyOrHash(pOldImport.external_key, pOldImport.content_hash, todayYmd, startIso, endIso),
+    undefined
+  );
+
+  db.closeDb();
+  try { fs.unlinkSync(tmpDb); } catch {}
+  console.log('   OK: SQLite & deduplication passed.');
+
+  console.log('2. Testing rewriter (Spintax, rules, AI fallback)...');
+  const spintaxOut = rewriter.expandSpintax('{Chào|Hi} bạn');
+  assert.ok(spintaxOut === 'Chào bạn' || spintaxOut === 'Hi bạn');
+
+  const ruleOut = rewriter.applyRuleEdits(
+    'Shop ABC bán áo đẹp',
+    {
+      rule_replacements_json: JSON.stringify([{ find: 'Shop ABC', replace: 'Shop XYZ' }]),
+      default_footer: 'Inbox ngay!',
+      default_hashtags: '#thoitrang',
+    },
+    { footer_text: 'Page XYZ' }
+  );
+  assert.ok(ruleOut.includes('Shop XYZ'));
+  assert.ok(ruleOut.includes('Inbox ngay!'));
+  assert.ok(ruleOut.includes('Page XYZ'));
+  assert.ok(ruleOut.includes('#thoitrang'));
+
+  const aiFallback = await rewriter.processPostText('Nội dung test', {
+    mode: 'ai',
+    settings: { ai_api_key: '', default_footer: 'Footer' },
+  });
+  assert.ok(aiFallback.includes('Nội dung test'));
+
+  const bdsSettings = {
+    contact_replacement: 'LH 0900.111.222 Minh',
+    strip_phone_and_names: 'Lan',
+    hashtag_blank_lines: '3',
+    hashtags_phuoc_hai: '#phuochai #bdsphuochai',
+    hashtags_dat_do: '#datdo #bdsdatdo',
+    hashtags_other: '#bdsbariavungtau #chinhchu',
+  };
+  const phPost = rewriter.applyRuleEdits(
+    'THỊ TRẤN PHƯỚC HẢI - ĐẤT ĐỎ - BRVT\nGiá 1TỶ9\nLH 0911222333 Lan nắm chủ #datbienphuochai Ẩn bớt',
+    bdsSettings
+  );
+  assert.ok(!phPost.includes('0911222333'));
+  assert.ok(!phPost.includes('Lan'));
+  assert.ok(phPost.includes('LH 0900.111.222 Minh\n\n\n#phuochai #bdsphuochai'));
+
+  const ddPost = rewriter.applyRuleEdits(
+    'XÃ ĐẤT ĐỎ - TP HCM\nGiá 2 tỷ\nLh 0912.345.678',
+    bdsSettings
+  );
+  assert.ok(!ddPost.includes('0912.345.678'));
+  assert.ok(ddPost.includes('LH 0900.111.222 Minh\n\n\n#datdo #bdsdatdo'));
+
+  const otherPost = rewriter.applyRuleEdits(
+    'LONG HẢI - BRVT\nGiá 3 tỷ\nLH 0911222333 Lan lv chủ',
+    bdsSettings
+  );
+  assert.ok(otherPost.includes('#longhai'));
+  assert.ok(!otherPost.includes('#phuochai'));
+  assert.ok(!otherPost.includes('#datdo'));
+
+  console.log('   OK: Rewriter passed.');
+
+  console.log('3. Testing human.js Bezier & real Playwright interaction...');
+  const pts = human.generateBezierPoints(10, 10, 300, 220, 15);
+  assert.strictEqual(pts.length, 15);
+
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true, channel: 'chrome' });
+  } catch {
+    browser = await chromium.launch({ headless: true });
+  }
+  try {
+    const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+    await page.setContent(`
+      <html><body>
+        <button id="open-btn" style="padding:12px 20px;">Tạo bài viết</button>
+        <div id="editor" contenteditable="true" style="width:300px;height:100px;border:1px solid #ccc;margin-top:20px;"></div>
+        <input id="file-up" type="file" />
+        <div id="clicked" style="display:none;">YES</div>
+        <script>
+          document.getElementById('open-btn').addEventListener('click', () => {
+            document.getElementById('clicked').style.display = 'block';
+          });
+        </script>
+      </body></html>
+    `);
+
+    await human.attachVisualCursor(page);
+    const hasCursor = await page.locator('#__fb_repost_cursor').count();
+    assert.strictEqual(hasCursor, 1);
+    await human.humanWander(page, 600, 'fast');
+
+    await human.humanClick(page, page.locator('#open-btn'), { speed: 'fast' });
+    const clickedText = await page.locator('#clicked').textContent();
+    assert.strictEqual(clickedText, 'YES');
+
+    await human.humanClick(page, page.locator('#editor'), { speed: 'fast' });
+    await human.humanType(page, 'Xin chào Việt Nam!\nDòng thứ 2', 'fast');
+    const editorText = await page.locator('#editor').innerText();
+    assert.ok(editorText.includes('Xin chào Việt Nam!'));
+    assert.ok(editorText.includes('Dòng thứ 2'));
+
+    const dummyImg = path.join(os.tmpdir(), 'dummy_upload.txt');
+    fs.writeFileSync(dummyImg, 'test');
+    await page.locator('#file-up').setInputFiles(dummyImg);
+    const filesLen = await page.locator('#file-up').evaluate((el) => el.files.length);
+    assert.strictEqual(filesLen, 1);
+    try { fs.unlinkSync(dummyImg); } catch {}
+
+    await page.setContent(`
+      <html><body>
+        <div role="button" id="cta-msg" aria-label="Nhận tin nhắn" style="width:158px;height:94px;background-color:rgba(0,0,0,0);">
+          <div id="cta-msg-inner" style="width:100%;height:100%;background-color:rgb(226,229,233);">Nhận tin nhắn</div>
+        </div>
+        <div role="button" id="cta-wa" aria-label="Nhận tin nhắn WhatsApp" style="width:158px;height:94px;background-color:rgba(0,0,0,0);">
+          <div style="width:100%;height:100%;background-color:rgb(255,255,255);">Nhận tin nhắn WhatsApp</div>
+        </div>
+        <div role="button" id="cta-call" aria-label="Nhận cuộc gọi" style="width:158px;height:94px;background-color:rgba(0,0,0,0);">
+          <div style="width:100%;height:100%;background-color:rgb(255,255,255);">Nhận cuộc gọi</div>
+        </div>
+        <div role="button" id="share-btn" aria-disabled="true" style="width:200px;height:40px;">Chia sẻ lên nhóm</div>
+        <script>
+          document.getElementById('cta-msg').addEventListener('click', () => {
+            document.getElementById('cta-msg-inner').style.backgroundColor = 'rgb(255, 255, 255)';
+            document.getElementById('share-btn').removeAttribute('aria-disabled');
+          });
+        </script>
+      </body></html>
+    `);
+    const ctaRes = await poster.disableConflictingCtaTiles(
+      page,
+      page.locator('#share-btn'),
+      { speed: 'fast', actionDelayMs: 300, wander: false }
+    );
+    assert.strictEqual(ctaRes.unlocked, true);
+    assert.ok(ctaRes.disabledLabels.includes('Nhận tin nhắn'));
+
+    await page.setContent(`
+      <html><body>
+        <div role="button" id="open-share">Chia sẻ lên nhóm</div>
+        <div id="grp-scroller" style="height:120px;overflow-y:auto;border:1px solid #ccc;display:none;">
+          <div role="button" style="height:50px;"><input type="checkbox" /> NHÀ ĐẤT VŨNG TÀU</div>
+          <div role="button" style="height:50px;"><input type="checkbox" /> MUA BÁN BẤT ĐỘNG SẢN BÀ RỊA VŨNG TÀU ✓</div>
+          <div role="button" style="height:50px;"><input type="checkbox" /> MUA BÁN BẤT ĐỘNG SẢN BÀ RỊA VŨNG TÀU ✓⃝</div>
+          <div role="button" style="height:50px;"><input type="checkbox" /> Nhóm khác</div>
+          <div role="button" style="height:50px;"><input type="checkbox" /> Nhà đất Bà Rịa Vũng Tàu</div>
+        </div>
+        <div role="button" aria-label="Xong" id="done-share">Xong</div>
+        <script>
+          document.getElementById('open-share').addEventListener('click', () => {
+            document.getElementById('grp-scroller').style.display = 'block';
+          });
+          document.querySelectorAll('#grp-scroller div[role="button"]').forEach(row => {
+            row.addEventListener('click', (e) => {
+              if (e.target.tagName !== 'INPUT') {
+                const cb = row.querySelector('input[type="checkbox"]');
+                cb.checked = !cb.checked;
+              }
+            });
+          });
+        </script>
+      </body></html>
+    `);
+    const picked = await poster.selectShareGroups(
+      page,
+      [
+        'NHÀ ĐẤT VŨNG TÀU',
+        'MUA BÁN BẤT ĐỘNG SẢN BÀ RỊA VŨNG TÀU ✓',
+        'MUA BÁN BẤT ĐỘNG SẢN BÀ RỊA VŨNG TÀU ✓⃝',
+        'Nhà đất Bà Rịa Vũng Tàu',
+      ],
+      'fast',
+      300,
+      false
+    );
+    assert.strictEqual(picked.length, 4);
+
+    // Test retry khi "Get messages" tự bật trễ đúng lúc bấm "Share to groups"
+    await page.setContent(`
+      <html><body>
+        <div role="button" id="cta-en-msg" aria-label="Get messages" style="width:158px;height:94px;background-color:rgba(0,0,0,0);">
+          <div id="cta-en-msg-inner" style="width:100%;height:100%;background-color:rgb(255,255,255);">Get messages</div>
+        </div>
+        <div role="button" id="open-share-en" style="width:200px;height:40px;">Share to groups</div>
+        <div id="grp-scroller-en" style="height:120px;overflow-y:auto;border:1px solid #ccc;display:none;">
+          <div role="button" style="height:50px;"><input type="checkbox" /> NHÀ ĐẤT VŨNG TÀU</div>
+        </div>
+        <div role="button" aria-label="Done" id="done-share-en">Done</div>
+        <script>
+          let shareClicks = 0;
+          document.getElementById('cta-en-msg').addEventListener('click', () => {
+            document.getElementById('cta-en-msg-inner').style.backgroundColor = 'rgb(226, 229, 233)';
+            // Toggle off when clicked while shaded
+            if (shareClicks === 1) {
+              document.getElementById('cta-en-msg-inner').style.backgroundColor = 'rgb(255, 255, 255)';
+              document.getElementById('open-share-en').removeAttribute('aria-disabled');
+            }
+          });
+          document.getElementById('open-share-en').addEventListener('click', () => {
+            shareClicks++;
+            if (shareClicks === 1) {
+              // Simulate Facebook late-enabling "Get messages" right on 1st click
+              document.getElementById('cta-en-msg-inner').style.backgroundColor = 'rgb(226, 229, 233)';
+              document.getElementById('open-share-en').setAttribute('aria-disabled', 'true');
+            } else {
+              document.getElementById('grp-scroller-en').style.display = 'block';
+            }
+          });
+          document.querySelectorAll('#grp-scroller-en div[role="button"]').forEach(row => {
+            row.addEventListener('click', (e) => {
+              if (e.target.tagName !== 'INPUT') {
+                const cb = row.querySelector('input[type="checkbox"]');
+                cb.checked = !cb.checked;
+              }
+            });
+          });
+        </script>
+      </body></html>
+    `);
+    const pickedRetry = await poster.selectShareGroups(
+      page,
+      ['NHÀ ĐẤT VŨNG TÀU'],
+      'fast',
+      200,
+      false
+    );
+    assert.deepStrictEqual(pickedRetry, ['NHÀ ĐẤT VŨNG TÀU']);
+  } finally {
+    await browser.close();
+  }
+  console.log('   OK: human.js & Playwright interaction passed.');
+
+  console.log('4. Testing multi-task scheduler (parallel_by_account & sequential)...');
+  const tmpSchedDb = path.join(os.tmpdir(), `fb_sched_test_${Date.now()}.db`);
+  db.initDb(tmpSchedDb);
+  db.setSettings({ task_concurrency_mode: 'parallel_by_account', max_parallel_accounts: '2' });
+
+  const events = [];
+  const t1 = scheduler.enqueueTask({
+    type: 'test',
+    label: 'Acc1-A',
+    accountId: 1,
+    fn: async () => {
+      events.push('start:1A');
+      await new Promise((r) => setTimeout(r, 120));
+      events.push('end:1A');
+    },
+  });
+  const t2 = scheduler.enqueueTask({
+    type: 'test',
+    label: 'Acc1-B',
+    accountId: 1,
+    fn: async () => {
+      events.push('start:1B');
+      await new Promise((r) => setTimeout(r, 40));
+      events.push('end:1B');
+    },
+  });
+  const t3 = scheduler.enqueueTask({
+    type: 'test',
+    label: 'Acc2-A',
+    accountId: 2,
+    fn: async () => {
+      events.push('start:2A');
+      await new Promise((r) => setTimeout(r, 60));
+      events.push('end:2A');
+    },
+  });
+  await Promise.all([t1.promise, t2.promise, t3.promise]);
+  assert.ok(events.indexOf('start:2A') < events.indexOf('end:1A'), 'Different accounts should run in parallel');
+  assert.ok(events.indexOf('end:1A') < events.indexOf('start:1B'), 'Same account tasks should run sequentially');
+
+  db.setSettings({ task_concurrency_mode: 'sequential', max_parallel_accounts: '2' });
+  const seqEvents = [];
+  const s1 = scheduler.enqueueTask({
+    type: 'test',
+    label: 'Seq1',
+    accountId: 1,
+    fn: async () => {
+      seqEvents.push('start:s1');
+      await new Promise((r) => setTimeout(r, 70));
+      seqEvents.push('end:s1');
+    },
+  });
+  const s2 = scheduler.enqueueTask({
+    type: 'test',
+    label: 'Seq2',
+    accountId: 2,
+    fn: async () => {
+      seqEvents.push('start:s2');
+      await new Promise((r) => setTimeout(r, 30));
+      seqEvents.push('end:s2');
+    },
+  });
+  const s3 = scheduler.enqueueTask({
+    type: 'test',
+    label: 'Seq3',
+    accountId: 3,
+    fn: async () => {
+      seqEvents.push('start:s3');
+    },
+  });
+  assert.strictEqual(scheduler.stopTask(s3.task.id), true);
+  await Promise.all([s1.promise, s2.promise, s3.promise]);
+  assert.ok(seqEvents.indexOf('end:s1') < seqEvents.indexOf('start:s2'), 'Sequential mode should chain tasks');
+  assert.strictEqual(seqEvents.includes('start:s3'), false, 'Cancelled queued task should not run');
+
+  db.closeDb();
+  try { fs.unlinkSync(tmpSchedDb); } catch {}
+  console.log('   OK: Multi-task scheduler passed.');
+
+  console.log('5. Testing 6 reliability mechanisms & checkpoint guard...');
+  const tmpRelDb = path.join(os.tmpdir(), `fb_rel_test_${Date.now()}.db`);
+  db.initDb(tmpRelDb);
+
+  // Duplicate prevention (#6)
+  const d1 = scheduler.enqueueTask({
+    taskKey: 'dup_key_1',
+    type: 'test',
+    label: 'Dup 1',
+    accountId: 99,
+    fn: async () => new Promise((r) => setTimeout(r, 80)),
+  });
+  const d2 = scheduler.enqueueTask({
+    taskKey: 'dup_key_1',
+    type: 'test',
+    label: 'Dup 2',
+    accountId: 99,
+    fn: async () => {},
+  });
+  assert.strictEqual(d1.duplicate, false);
+  assert.strictEqual(d2.duplicate, true);
+  await d1.promise;
+
+  // Smart pause & resume (#5)
+  db.setSettings({ task_concurrency_mode: 'sequential' });
+  let resumedRan = false;
+  const blocker = scheduler.enqueueTask({
+    type: 'test',
+    label: 'Blocker',
+    accountId: 98,
+    fn: async () => new Promise((r) => setTimeout(r, 80)),
+  });
+  const pausable = scheduler.enqueueTask({
+    type: 'test',
+    label: 'Pausable',
+    accountId: 98,
+    fn: async () => {
+      resumedRan = true;
+    },
+  });
+  assert.strictEqual(scheduler.pauseTask(pausable.task.id), true);
+  await blocker.promise;
+  assert.strictEqual(resumedRan, false, 'Paused task should wait until resumed');
+  scheduler.resumeTask(pausable.task.id);
+  await pausable.promise;
+  assert.strictEqual(resumedRan, true, 'Resumed task should run');
+
+  // Crash recovery (#3) + Auth failure detector
+  const recRun = db.createTaskRun({
+    task_key: 'rec_1',
+    type: 'queue_run',
+    label: 'Recovered Queue',
+    account_id: 97,
+    payload: { jobIds: [9999] },
+    status: 'running',
+  });
+  const rrRun = db.createTaskRun({
+    task_key: 'rr_1',
+    type: 'round_robin',
+    label: 'Recovered Round Robin',
+    account_id: null,
+    payload: { destIds: [1, 2], jobIds: [9997] },
+    status: 'running',
+  });
+  const authRun = db.createTaskRun({
+    task_key: 'auth_1',
+    type: 'queue_run',
+    label: 'Auth Paused Queue',
+    account_id: 96,
+    payload: { jobIds: [9998] },
+    status: 'paused_auth',
+  });
+  const recRes = scheduler.recoverInterruptedTasks({ autoPump: false });
+  assert.strictEqual(recRes.recoveredCount, 2);
+  assert.strictEqual(recRes.pausedCount, 1);
+  assert.strictEqual(db.getTaskRunById(recRun.id).status, 'queued');
+  assert.strictEqual(db.getTaskRunById(rrRun.id).status, 'queued');
+  assert.strictEqual(db.getTaskRunById(authRun.id).status, 'paused_auth');
+  assert.strictEqual(scheduler.isAuthFailure({ status: 'paused_checkpoint' }), true);
+  assert.strictEqual(scheduler.isAuthFailure({ message: 'Tài khoản gặp checkpoint' }), true);
+  assert.strictEqual(scheduler.isAuthFailure({ message: 'Timeout 30000ms exceeded' }), false);
+
+  scheduler.stopTask(recRun.id);
+  scheduler.stopTask(rrRun.id);
+  scheduler.stopTask(authRun.id);
+  db.closeDb();
+  try { fs.unlinkSync(tmpRelDb); } catch {}
+  console.log('   OK: 6 reliability mechanisms & checkpoint guard passed.');
+
+  console.log('6. Testing image watermark / logo / phone OCR detector...');
+  assert.strictEqual(
+    imageFilter.detectWatermarkFromText('183.18 DemoLand 0911222333', {
+      contact_replacement: 'LH 0900.111.222 Minh',
+    }).flagged,
+    true
+  );
+  assert.strictEqual(
+    imageFilter.detectWatermarkFromText('Liên hệ 0912.345.678', {
+      contact_replacement: 'LH 0900.111.222 Minh',
+    }).flagged,
+    true
+  );
+  assert.strictEqual(
+    imageFilter.detectWatermarkFromText('LH 0900.111.222 Minh', {
+      contact_replacement: 'LH 0900.111.222 Minh',
+    }).flagged,
+    false
+  );
+  assert.strictEqual(
+    imageFilter.detectWatermarkFromText(
+      'CONG HOA XA HOI GIAY CHUNG NHAN QUYEN SU DUNG DAT 0922333444',
+      { contact_replacement: 'LH 0900.111.222 Minh' }
+    ).flagged,
+    false
+  );
+  const sampleWmImg = path.join(os.tmpdir(), 'demo_user_nonexistent_wm.jpg');
+  if (fs.existsSync(sampleWmImg)) {
+    const wmScan = await imageFilter.scanImagesForWatermarks([sampleWmImg], {
+      contact_replacement: 'LH 0900.111.222 Minh',
+    });
+    assert.strictEqual(wmScan.hasWatermark, true);
+  }
+  console.log('   OK: Image watermark detector passed.');
+
+  console.log('7. Testing portable path normalization (db.normalizePortablePaths)...');
+  assert.strictEqual(
+    db.portableBasename('E:\\Tool đăng bài\\data\\profiles\\acc_demo'),
+    'acc_demo'
+  );
+  assert.strictEqual(
+    db.portableBasename('/Users/mac/Desktop/FB_Repost_Studio/data/profiles/acc_mac/'),
+    'acc_mac'
+  );
+  const tmpPortDb = path.join(os.tmpdir(), `fb_portable_test_${Date.now()}.db`);
+  db.initDb(tmpPortDb);
+  const portAcc = db.createAccount({
+    name: 'Portable Demo',
+  });
+  db.getDb()
+    .prepare('UPDATE accounts SET profile_dir = ? WHERE id = ?')
+    .run('X:\\MayCu\\Tool\\data\\profiles\\acc_demo', portAcc.id);
+  const portSrc = db.createSource({ name: 'SrcPort', url: 'https://facebook.com/p' });
+  const portPost = db.createPost({
+    source_id: portSrc.id,
+    external_key: 'port_1',
+    original_text: 'Bán đất Phước Hải 100m2',
+    edited_text: 'Bán đất Phước Hải 100m2',
+    images_json: JSON.stringify([
+      { file: 'post_1/img_1.jpg', path: 'X:\\MayCu\\Tool\\data\\media\\post_1\\img_1.jpg' },
+    ]),
+  });
+  const normRes = db.normalizePortablePaths();
+  assert.strictEqual(normRes.updatedAccounts, 1);
+  assert.strictEqual(normRes.updatedPosts, 1);
+  const updatedAcc = db.getAccountById(portAcc.id);
+  assert.strictEqual(updatedAcc.profile_dir, path.join(db.PROFILES_DIR, 'acc_demo'));
+  const updatedPost = db.getPostById(portPost.id);
+  const parsedImgs = JSON.parse(updatedPost.images_json);
+  assert.strictEqual(parsedImgs[0].path, path.join(db.MEDIA_DIR, 'post_1/img_1.jpg'));
+
+  // Bảo vệ: không ghi đè đường dẫn ảnh đang tồn tại bằng đường dẫn không tồn tại
+  const tmpExtImg = path.join(os.tmpdir(), `ext_img_${Date.now()}.jpg`);
+  fs.writeFileSync(tmpExtImg, 'dummy');
+  const extPost = db.createPost({
+    source_id: portSrc.id,
+    external_key: 'port_ext_1',
+    original_text: 'Bán đất Phước Hải 200m2',
+    edited_text: 'Bán đất Phước Hải 200m2',
+    images_json: JSON.stringify([{ file: 'anh_01.jpg', path: tmpExtImg }]),
+  });
+  db.normalizePortablePaths();
+  const extUpdated = JSON.parse(db.getPostById(extPost.id).images_json);
+  assert.strictEqual(extUpdated[0].path, tmpExtImg);
+  fs.rmSync(tmpExtImg, { force: true });
+
+  console.log('8. Testing group member count parser & account groups_json...');
+  const browserManager = require('../src/browserManager');
+  assert.strictEqual(browserManager.parseMemberCountText('12,5K thành viên').count, 12500);
+  assert.strictEqual(browserManager.parseMemberCountText('1,2 triệu thành viên').count, 1200000);
+  assert.strictEqual(browserManager.parseMemberCountText('8.500 thành viên').count, 8500);
+  assert.strictEqual(browserManager.parseMemberCountText('450 thành viên').count, 450);
+  assert.strictEqual(browserManager.parseMemberCountText('12.5K members').count, 12500);
+  assert.strictEqual(browserManager.parseMemberCountText('1.2M members').count, 1200000);
+  assert.strictEqual(browserManager.parseMemberCountText('8,500 members').count, 8500);
+  db.updateAccount(portAcc.id, {
+    groups_json: JSON.stringify([{ name: 'NHÀ ĐẤT VŨNG TÀU', url: 'https://www.facebook.com/groups/1/', member_count: 12500, member_count_text: '12.500 thành viên' }]),
+    groups_scanned_at: '2026-12-22T00:00:00.000Z',
+  });
+  const accWithGroups = db.getAccountById(portAcc.id);
+  assert.strictEqual(accWithGroups.scanned_groups.length, 1);
+  assert.strictEqual(accWithGroups.scanned_groups[0].member_count, 12500);
+  console.log('   OK: Group member count parser & account groups_json passed.');
+
+  const updater = require('../src/updater');
+  const localVer = updater.getLocalVersion();
+  assert.strictEqual(typeof localVer.shortSha, 'string');
+
+  db.closeDb();
+  fs.rmSync(tmpPortDb, { force: true });
+  console.log('   OK: Portable path normalization passed.');
+
+  console.log('ALL SMOKE TESTS PASSED!');
+}
+
+runTests().catch((err) => {
+  console.error('TEST FAILED:', err);
+  process.exit(1);
+});

@@ -1,0 +1,14 @@
+{
+  "name": "fb-repost-studio",
+  "version": "1.0.0",
+  "description": "Tool cào bài viết Facebook và đăng lại tự động lên tài khoản phụ & Fanpage bằng thao tác chuột giống người thật.",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node tests/smoke.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "playwright": "^1.52.0"
+  }
+}

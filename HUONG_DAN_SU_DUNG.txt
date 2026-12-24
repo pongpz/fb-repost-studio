@@ -1,0 +1,104 @@
+====================================================================
+       FB REPOST STUDIO - HƯỚNG DẪN SỬ DỤNG TOOL CHI TIẾT
+====================================================================
+
+1. KHỞI ĐỘNG & TẮT TOOL
+--------------------------------------------------------------------
+- Mở tool: Bấm đúp vào file `Mo_Tool.vbs` (hoặc `start.bat`) trong thư mục `E:\Tool đăng bài`.
+  + Tool chạy ngầm dưới System Tray (góc dưới bên phải màn hình) và tự mở giao diện Web tại: http://localhost:3456
+  + Đóng cửa sổ trình duyệt hoặc terminal không làm tắt tool.
+- Tắt tool hoàn toàn (chọn 1 trong 3 cách):
+  1) Bấm nút `⏻ Tắt tool` ở góc dưới thanh menu bên trái trên Web UI.
+  2) Bấm chuột phải vào icon ở System Tray -> chọn `Tat FB Repost Studio`.
+  3) Bấm đúp file `Tat_Tool.bat`.
+
+
+2. THIẾT LẬP BAN ĐẦU (LÀM 1 LẦN)
+--------------------------------------------------------------------
+2.1. Tab "Tài khoản Chrome"
+- Thêm tài khoản mới (`+ Thêm tài khoản`) hoặc sao chép từ Chrome có sẵn (`📥 Lấy từ Chrome trên máy`).
+- 3 cách nạp phiên đăng nhập Facebook:
+  1) Mở Chrome đăng nhập thủ công 1 lần -> bấm "Kiểm tra đăng nhập".
+  2) Nhập Cookie JSON / chuỗi cookie.
+  3) Sao chép profile Chrome có sẵn trên máy.
+
+2.2. Tab "Nguồn & Đích đăng"
+- Nguồn bài Facebook (`+ Thêm nguồn`): Dán link trang cá nhân/page/nhóm cần cào, chọn tài khoản đọc và chế độ quét:
+  + Mới nhất | Hôm nay | Khoảng ngày (từ ngày - đến ngày).
+- Đích đăng Facebook (`+ Thêm đích`): Chọn tài khoản Chrome nhận bài (Profile cá nhân hoặc Fanpage).
+- Nhóm Facebook đã lưu: Quản lý danh sách nhóm quen thuộc để đăng chéo.
+
+2.3. Tab "Cài đặt & Sửa bài"
+- Quy tắc liên hệ & Sửa bài BĐS:
+  + Thông tin liên hệ thay thế (VD: `LH 0909.000.000 Tên Bạn`).
+  + Tên cũ cần xóa kèm SĐT (VD: `Tên cũ`).
+  + Số dòng xuống trước Hashtag (2–5 dòng).
+  + Hashtag theo khu vực: Phước Hải / Đất Đỏ / Khu vực khác (tool tự nhận diện khu vực trong bài để gắn đúng bộ hashtag).
+- Chạy thử sửa bài trực tiếp: Dán bài mẫu vào ô thử -> bấm `✨ Thử quy tắc` hoặc `🤖 Thử AI`.
+- Lọc ảnh dính logo/SĐT bên khác: Bật `Tự động quét & lọc ảnh dính logo / SĐT bên khác khi cào bài` và cấu hình từ khóa chặn.
+- Bấm `💾 Lưu tất cả cài đặt` sau khi chỉnh.
+
+
+3. QUY TRÌNH SỬ DỤNG HẰNG NGÀY
+--------------------------------------------------------------------
+3.1. Cào bài & Quản lý Kho bài (Tab "Tổng quan" hoặc "Kho bài & Duyệt đăng")
+- Bấm `📅 Cào bài hôm nay` (hoặc `📅 Cào hôm nay vào Kho`):
+  + Mục `Hôm nay`: Lưu tất cả bài viết cào được trong ngày hôm nay.
+  + Mục `Kho bài`: Chỉ lưu thêm những bài KHÔNG trùng với bài cũ trong kho.
+- Tìm kiếm & Lọc:
+  + Tìm theo từ khóa (VD: `phuoc hai 1000m2`), lọc theo Khu vực, Trạng thái (`Chờ duyệt`, `Đã duyệt`, `Đã đăng`).
+  + Nhập số trang ở thanh phân trang cuối danh sách để nhảy nhanh tới trang mong muốn.
+- Thao tác hàng loạt:
+  + Tick `Chọn tất cả` / `✕ Bỏ chọn tất cả`.
+  + `⭐ Lưu kho` / `Bỏ lưu` / `✏️ Sửa hàng loạt` / `Đưa vào hàng đợi / Đăng lại` / `Xóa`.
+
+3.2. Đăng bài theo đợt (Tab "Cấu hình đăng bài")
+- Chọn nguồn bài: `Chưa đăng` | `Quét hôm nay` | `Kho bài` | `Đăng lại từ kho`.
+- Chọn thứ tự (`Mới nhất trước` / `Cũ nhất trước`) và Đích đăng.
+- Chỉnh nhịp đăng:
+  + Delay thao tác (giây): Khuyên dùng `3–6` giây để giống người thật.
+  + Số bài mỗi đợt & Nghỉ giữa các bài (giây).
+- Chọn các nhóm đăng chéo trong mục `Nhóm đăng chéo đã lưu`.
+- Bấm `🧪 Điền thử 1 bài (không bấm Đăng)` để kiểm tra trước, hoặc `▶ Bắt đầu đợt đăng`.
+
+3.3. Chạy nhiều tài khoản (Tab "Hàng đợi / Đăng lại")
+- Lọc theo tab: `⏳ Đang chờ`, `✅ Đã đăng / Đăng lại`, `❌ Lỗi / Checkpoint`.
+- Bấm `🚀 Chạy hàng đợi`, chọn tài khoản và chế độ chạy (cấu hình trong `Cài đặt & Sửa bài`):
+  + `round_robin`: Luân phiên từng nick (nick 1 đăng -> nghỉ -> nick 2 -> nghỉ -> nick 3; các Chrome mở sẵn lướt News Feed tự nhiên, không tải lại trang).
+  + `parallel_by_account`: Chạy song song các tài khoản khác nhau, nối tiếp cùng tài khoản.
+  + `sequential`: Chạy nối tiếp từng tác vụ.
+
+
+4. CƠ CHẾ CHỐNG CHECKPOINT & VẬN HÀNH TỰ ĐỘNG
+--------------------------------------------------------------------
+- Di chuyển chuột theo đường cong Bezier tự nhiên và lướt News Feed khi nghỉ giữa các bài.
+- Tự động tắt nút `Nhận tin nhắn` / `Get messages` nếu Facebook tự bật, để mở khóa `Chia sẻ lên nhóm` / `Share to groups`.
+- 6 cơ chế an toàn:
+  1) Tự chạy tiếp tác vụ kế tiếp.
+  2) Tự thử lại tối đa 2–3 lần khi gặp lỗi tạm thời.
+  3) Tự phục hồi trạng thái SQLite nếu tắt tool hoặc khởi động lại Windows.
+  4) Thông báo trên Windows khi hoàn thành, lỗi hoặc cần xác minh.
+  5) Tạm dừng thông minh (hoàn tất bước an toàn rồi mới dừng).
+  6) Chống chạy trùng; tự dừng và chuyển trạng thái chờ xử lý nếu gặp checkpoint / mất phiên.
+
+
+5. SAO LƯU & CHUYỂN SANG MÁY KHÁC
+--------------------------------------------------------------------
+- Tạo gói ZIP chuyển máy mới nhất bất cứ lúc nào:
+  Mở PowerShell/CMD tại `E:\Tool đăng bài` và chạy:
+  `node src/migrate.js export`
+  (File ZIP tự động lưu tại `E:\Tool_Dang_Bai_Chuyen_May_YYYYMMDD.zip`, kèm toàn bộ DB, ảnh `data/media`, 4 profile sạch và cookie phiên đăng nhập).
+- Trên máy Windows mới:
+  1) Cài Node.js 24 LTS (hoặc >= 22.13) và Google Chrome.
+  2) Giải nén file ZIP vào bất kỳ ổ nào.
+  3) Bấm đúp `Cai_Dat_May_Moi.bat` để tự động chuẩn hóa đường dẫn và nạp lại cookie Facebook.
+  4) Bấm đúp `Mo_Tool.vbs` để sử dụng.
+
+
+6. XỬ LÝ NHANH CÁC LỖI THƯỜNG GẶP
+--------------------------------------------------------------------
+- Tài khoản báo Checkpoint / Mất phiên: Mở Chrome của tài khoản đó trong tab `Tài khoản Chrome`, xác minh thủ công rồi bấm "Kiểm tra đăng nhập".
+- Không vào được `http://localhost:3456`: Bấm đúp `Mo_Tool.vbs` để khởi động lại server.
+- Giao diện chưa cập nhật sau khi sửa/khôi phục: Nhấn `Ctrl + F5` trên trình duyệt.
+- Dọn bài rác / bài dính logo: Vào tab `Cài đặt & Sửa bài` -> bấm `🧹 Dọn bài không ảnh / không phải BĐS` hoặc `🛡️ Quét & dọn bài dính logo trên ảnh`.
+====================================================================

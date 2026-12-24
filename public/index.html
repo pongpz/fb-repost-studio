@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FB Repost Studio — Công cụ đăng bài tự động</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">FB</div>
+        <div>
+          <div class="brand-title">FB Repost Studio</div>
+          <div class="brand-sub">Công cụ đăng bài tự động</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="overview">Tổng quan</button>
+        <button class="nav-btn" data-tab="posts">Kho bài & Duyệt đăng</button>
+        <button class="nav-btn" data-tab="queue" id="nav-btn-queue">Hàng đợi / Đăng lại</button>
+        <button class="nav-btn" data-tab="publish">Cấu hình đăng bài</button>
+        <button class="nav-btn" data-tab="accounts">Tài khoản Chrome</button>
+        <button class="nav-btn" data-tab="sources">Nguồn & Đích đăng</button>
+        <button class="nav-btn" data-tab="settings">Cài đặt & Sửa bài</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-status-card">
+          <div id="scheduler-pill" class="pill pill-ready">● Đang chạy</div>
+          <button id="btn-sidebar-update" class="btn btn-sm btn-ghost" style="width:100%; justify-content:center; color:#cbd5e1;">🔄 Kiểm tra cập nhật</button>
+          <button id="btn-shutdown-server" class="btn btn-sm btn-ghost" style="width:100%; justify-content:center; color:#94a3b8;">⏻ Tắt tool</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- TAB 1: TỔNG QUAN -->
+      <section id="tab-overview" class="tab-panel active">
+        <header class="page-header">
+          <div>
+            <h1>Tổng quan</h1>
+            <p class="muted">Theo dõi tình trạng hệ thống, dữ liệu và hoạt động đăng bài.</p>
+          </div>
+          <div class="header-actions">
+            <label class="switch-label" style="margin-right:6px;">
+              <input type="checkbox" id="auto-mode-toggle" />
+              <span>Chạy tự động (Auto)</span>
+            </label>
+            <button class="btn btn-secondary" id="btn-scan-all">🔍 Quét bài mới</button>
+            <button class="btn btn-secondary" id="btn-scan-today">📅 Cào hôm nay vào Kho</button>
+            <button class="btn btn-primary" id="btn-run-queue">🚀 Chạy hàng đợi</button>
+          </div>
+        </header>
+
+        <div id="active-task-banner" class="banner hidden"></div>
+        <div id="tasks-live-panel" class="card hidden" style="margin-bottom:14px;"></div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card" style="cursor:pointer;" onclick="openTodayScrapedPosts()" title="Bấm để xem bài đã quét hôm nay">
+            <div class="kpi-icon kpi-icon-blue">✦</div>
+            <div class="kpi-body">
+              <div class="kpi-label">Tổng bài viết</div>
+              <div class="kpi-value" id="kpi-total-posts">0</div>
+              <div class="kpi-sub" id="kpi-today-posts">+0 hôm nay</div>
+            </div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-icon kpi-icon-amber">★</div>
+            <div class="kpi-body">
+              <div class="kpi-label">Kho bài đã lưu</div>
+              <div class="kpi-value" id="kpi-saved-posts">0</div>
+              <div class="kpi-sub" id="kpi-saved-pct">0% tổng bài</div>
+            </div>
+          </div>
+          <div class="kpi-card" style="cursor:pointer;" onclick="switchTab('queue')" title="Bấm để mở Hàng đợi / Đăng lại">
+            <div class="kpi-icon kpi-icon-green">✓</div>
+            <div class="kpi-body">
+              <div class="kpi-label">Đã đăng thành công</div>
+              <div class="kpi-value" id="kpi-success-jobs">0</div>
+              <div class="kpi-sub" id="kpi-queued-jobs">0 đang chờ</div>
+            </div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-icon kpi-icon-purple">👤</div>
+            <div class="kpi-body">
+              <div class="kpi-label">Tài khoản Chrome</div>
+              <div class="kpi-value" id="kpi-ready-accounts">0 / 0</div>
+              <div class="kpi-sub" id="kpi-need-login">0 cần đăng nhập</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-header">
+              <h2>Hoạt động gần đây</h2>
+              <div class="btn-row">
+                <span class="pill badge-blue">HÔM NAY</span>
+                <button class="btn btn-sm btn-ghost" id="btn-clear-logs">Xóa log</button>
+              </div>
+            </div>
+            <div id="logs-container" class="logs-box"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Truy cập nhanh</h2>
+            </div>
+            <div class="btn-row" style="gap:10px;">
+              <button class="btn btn-primary" id="btn-quick-scan-today">📅 Cào bài hôm nay vào Kho</button>
+              <button class="btn btn-secondary" onclick="openTodayScrapedPosts()">📋 Xem bài đã quét hôm nay</button>
+              <button class="btn btn-secondary" onclick="switchTab('posts')">📂 Mở kho bài</button>
+              <button class="btn btn-secondary" onclick="switchTab('publish')">🚀 Cấu hình đăng bài</button>
+              <button class="btn btn-secondary" onclick="switchTab('accounts')">👤 Quản lý tài khoản Chrome</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>Quy trình hoạt động</h2></div>
+          <div class="workflow-grid">
+            <div class="workflow-step" onclick="switchTab('sources')">
+              <div class="wf-num">01 · CÀO BÀI</div>
+              <div class="wf-title">Nguồn Facebook</div>
+              <div class="wf-sub">Quét bài mới, hôm nay hoặc khoảng ngày</div>
+            </div>
+            <div class="workflow-step" onclick="switchTab('settings')">
+              <div class="wf-num">02 · LỌC & VIẾT LẠI</div>
+              <div class="wf-title">BĐS · Quy tắc · AI</div>
+              <div class="wf-sub">Tự thay liên hệ & hashtag khu vực</div>
+            </div>
+            <div class="workflow-step" onclick="switchTab('posts')">
+              <div class="wf-num">03 · LƯU KHO</div>
+              <div class="wf-title">Chống trùng</div>
+              <div class="wf-sub">Lưu trữ & sửa hàng loạt để đăng lại</div>
+            </div>
+            <div class="workflow-step" onclick="switchTab('publish')">
+              <div class="wf-num">04 · ĐĂNG BÀI</div>
+              <div class="wf-title">Profile · Nhóm</div>
+              <div class="wf-sub">Di chuột tự nhiên & chia sẻ chéo nhóm</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: KHO BÀI & DUYỆT ĐĂNG -->
+      <section id="tab-posts" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h1>Kho bài & Duyệt đăng</h1>
+            <p class="muted">Quản lý bài viết, chỉnh sửa nội dung và đăng hoặc đưa vào hàng đợi.</p>
+          </div>
+          <div class="header-actions">
+            <input type="text" id="posts-search" class="input" style="width:230px;" placeholder="🔍 Tìm (vd: phuoc hai 1000m2)..." />
+            <button class="btn btn-sm btn-secondary" id="btn-search-posts">Tìm</button>
+            <select id="posts-area-filter" class="select" style="width:auto;">
+              <option value="all">Khu vực ▾</option>
+              <option value="phuoc_hai">Phước Hải</option>
+              <option value="dat_do">Đất Đỏ</option>
+              <option value="long_hai">Long Hải</option>
+              <option value="long_dien">Long Điền</option>
+              <option value="ba_ria">Bà Rịa</option>
+              <option value="vung_tau">Vũng Tàu</option>
+              <option value="xuyen_moc">Xuyên Mộc</option>
+              <option value="other">Khu vực khác</option>
+            </select>
+            <select id="posts-filter" class="select" style="width:auto;">
+              <option value="all">Trạng thái ▾</option>
+              <option value="pending">Chờ duyệt</option>
+              <option value="approved">Đã duyệt</option>
+              <option value="posted">Đã đăng</option>
+            </select>
+            <button class="btn btn-sm btn-ghost" id="btn-clear-search">✕ Xóa lọc</button>
+            <button class="btn btn-primary" id="btn-posts-scan-today">📅 Cào bài hôm nay</button>
+            <button class="btn btn-secondary" id="btn-import-folder">📥 Nhập kho</button>
+            <button class="btn btn-secondary" id="btn-reapply-rules">✨ Áp dụng quy tắc</button>
+          </div>
+        </header>
+
+        <div class="sticky-toolbar" id="posts-sticky-toolbar">
+          <div class="btn-row" id="posts-quick-pills">
+            <button class="pill pill-btn active" data-saved-mode="all" id="pill-all-posts">Tất cả</button>
+            <button class="pill pill-btn" data-saved-mode="saved" id="pill-saved-posts">Kho bài</button>
+            <button class="pill pill-btn" data-saved-mode="today" id="pill-today-posts">Hôm nay</button>
+            <button class="pill pill-btn" data-saved-mode="unsaved">Chưa lưu kho</button>
+          </div>
+          <div class="btn-row">
+            <label class="switch-label" style="font-size:12.5px;">
+              <input type="checkbox" id="bulk-select-all" />
+              <span>Chọn tất cả</span>
+            </label>
+            <div class="btn-row hidden" id="bulk-actions-group">
+              <span id="bulk-selected-count" class="pill badge-muted">Đã chọn: 0</span>
+              <button class="btn btn-sm btn-ghost hidden" id="btn-bulk-deselect" type="button">✕ Bỏ chọn tất cả</button>
+              <button class="btn btn-sm btn-secondary" id="btn-bulk-save">⭐ Lưu kho</button>
+              <button class="btn btn-sm btn-secondary" id="btn-bulk-unsave">Bỏ lưu</button>
+              <button class="btn btn-sm btn-secondary" id="btn-bulk-edit">✏️ Sửa hàng loạt</button>
+              <button class="btn btn-sm btn-secondary" id="btn-bulk-enqueue">Đưa vào hàng đợi / Đăng lại</button>
+              <button class="btn btn-sm btn-danger" id="btn-bulk-delete">Xóa</button>
+            </div>
+            <button class="btn btn-sm btn-ghost" id="btn-toggle-toolbar-pin" type="button" title="Ghim hoặc bỏ ghim thanh tác vụ khi cuộn">📌 Ghim</button>
+          </div>
+        </div>
+
+        <select id="posts-saved-filter" class="hidden">
+          <option value="all">all</option>
+          <option value="saved">saved</option>
+          <option value="today">today</option>
+          <option value="unsaved">unsaved</option>
+        </select>
+
+        <div id="posts-list" class="posts-grid"></div>
+        <div id="posts-pagination" class="btn-row" style="justify-content:center; margin-top:16px;"></div>
+      </section>
+
+      <!-- TAB 2B: HÀNG ĐỢI / ĐĂNG LẠI -->
+      <section id="tab-queue" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h1>Hàng đợi & Đăng lại</h1>
+            <p class="muted">Quản lý danh sách bài đang chờ đăng, bài lỗi và đăng lại các bài đã đăng.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" id="btn-queue-run" type="button">🚀 Chạy hàng đợi</button>
+            <button class="btn btn-danger hidden" id="btn-queue-stop" type="button">⏹️ Dừng</button>
+            <button class="btn btn-secondary" id="btn-queue-clear" type="button">🗑️ Xóa hết đang chờ</button>
+            <button class="btn btn-ghost" id="btn-queue-refresh" type="button">🔄 Làm mới</button>
+          </div>
+        </header>
+
+        <div id="queue-live-status" class="banner hidden"></div>
+
+        <div class="sticky-toolbar" id="queue-sticky-toolbar">
+          <div class="btn-row" id="queue-filter-pills">
+            <button class="pill pill-btn active" data-queue-status="queued" id="qpill-queued" type="button">⏳ Đang chờ (0)</button>
+            <button class="pill pill-btn" data-queue-status="success" id="qpill-success" type="button">✅ Đã đăng / Đăng lại (0)</button>
+            <button class="pill pill-btn" data-queue-status="failed_all" id="qpill-failed" type="button">❌ Lỗi / Checkpoint (0)</button>
+            <button class="pill pill-btn" data-queue-status="all" id="qpill-all" type="button">Tất cả</button>
+          </div>
+        </div>
+
+        <div id="queue-jobs-list" class="posts-grid"></div>
+      </section>
+
+      <!-- TAB 3: CẤU HÌNH ĐĂNG BÀI -->
+      <section id="tab-publish" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h1>Cấu hình đăng bài</h1>
+            <p class="muted">Thiết lập nguồn bài, tài khoản đích, nhóm đăng chéo và nhịp đăng.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-pub-save">💾 Lưu cấu hình</button>
+            <button class="btn btn-secondary" id="btn-pub-dryrun">🧪 Điền thử 1 bài (không bấm Đăng)</button>
+            <button class="btn btn-primary" id="btn-pub-start">▶ Bắt đầu đợt đăng</button>
+            <button class="btn btn-danger hidden" id="btn-pub-stop">⏹️ Dừng đợt đăng</button>
+          </div>
+        </header>
+
+        <div id="pub-live-status" class="banner hidden"></div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-header"><h2>Nguồn bài & thứ tự</h2></div>
+            <div class="form-group">
+              <div class="seg-group" id="pub-source-seg">
+                <button type="button" class="seg-btn active" data-val="unposted">Chưa đăng</button>
+                <button type="button" class="seg-btn" data-val="scraped_today">Quét hôm nay</button>
+                <button type="button" class="seg-btn" data-val="saved_unposted">Kho bài</button>
+                <button type="button" class="seg-btn" data-val="saved_repost">Đăng lại từ kho</button>
+              </div>
+              <select id="pub-source-mode" class="hidden">
+                <option value="unposted">unposted</option>
+                <option value="scraped_today">scraped_today</option>
+                <option value="saved_unposted">saved_unposted</option>
+                <option value="saved_repost">saved_repost</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Thứ tự bài</label>
+                <select id="pub-order" class="select">
+                  <option value="newest">Mới nhất trước</option>
+                  <option value="oldest">Cũ nhất trước</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Đích đăng</label>
+                <select id="pub-dest-select" class="select"></select>
+              </div>
+            </div>
+            <div class="btn-row">
+              <span id="pub-account-pill" class="pill badge-success">● Sẵn sàng</span>
+              <span id="pub-ready-badge" class="pill badge-muted">0 bài chưa đăng</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header"><h2>Nhịp đăng & thời gian</h2></div>
+            <div class="three-col">
+              <div class="form-group">
+                <label>Delay thao tác (giây)</label>
+                <input type="number" id="pub-action-delay" class="input" step="0.5" min="0.5" value="6" />
+              </div>
+              <div class="form-group">
+                <label>Số bài mỗi đợt</label>
+                <input type="number" id="pub-batch-limit" class="input" min="1" max="50" value="3" />
+              </div>
+              <div class="form-group">
+                <label>Nghỉ giữa các bài (giây)</label>
+                <input type="number" id="pub-between-delay" class="input" min="5" value="45" />
+                <div id="pub-between-helper" class="muted" style="font-size:11px; margin-top:3px;">(= 0.8 phút)</div>
+              </div>
+            </div>
+            <p class="muted" style="font-size:12px;">Có thể dừng đợt đăng bất cứ lúc nào. Khuyên dùng delay 3–6 giây để giống người thật.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="btn-row">
+              <h2>Nhóm đăng chéo đã lưu</h2>
+              <span id="pub-groups-count" class="pill badge-blue">0 NHÓM</span>
+            </div>
+            <div class="btn-row">
+              <input type="text" id="pub-group-filter" class="input" style="width:170px;" placeholder="Tìm nhanh tên nhóm..." />
+              <select id="pub-group-sort" class="select" style="width:auto;">
+                <option value="members_desc">Đông thành viên nhất</option>
+                <option value="members_asc">Ít thành viên nhất</option>
+                <option value="name_asc">Tên A → Z</option>
+                <option value="selected_first">Đã chọn lên đầu</option>
+              </select>
+              <select id="pub-group-min-members" class="select" style="width:auto;">
+                <option value="0">Tất cả TV</option>
+                <option value="1000">≥ 1.000 TV</option>
+                <option value="5000">≥ 5.000 TV</option>
+                <option value="10000">≥ 10.000 TV</option>
+                <option value="50000">≥ 50.000 TV</option>
+              </select>
+              <button class="btn btn-sm btn-primary" id="btn-pub-fetch-groups" type="button">🔍 Quét tất cả nhóm của nick</button>
+              <button class="btn btn-sm btn-secondary" id="btn-pub-edit-fav-groups" type="button">⚙️ Sửa list nhóm</button>
+              <button class="btn btn-sm btn-secondary" id="btn-pub-select-visible" type="button">Chọn tất cả đang lọc</button>
+              <button class="btn btn-sm btn-ghost" id="btn-pub-clear-groups" type="button">Bỏ chọn tất cả</button>
+            </div>
+          </div>
+          <div id="pub-groups-checklist" class="group-cards-grid"></div>
+          <details style="margin-top:8px;">
+            <summary class="muted" style="cursor:pointer; font-size:12px;">Chỉnh sửa danh sách tên nhóm dạng text (mỗi dòng 1 nhóm)</summary>
+            <textarea id="pub-groups-textarea" class="textarea" rows="3" style="margin-top:8px;" placeholder="Mỗi dòng 1 tên nhóm..."></textarea>
+          </details>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>📺 Nhật ký đăng bài trực tiếp</h2></div>
+          <div id="pub-logs-container" class="logs-box" style="height:200px;"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: TÀI KHOẢN CHROME -->
+      <section id="tab-accounts" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h1>Tài khoản Chrome</h1>
+            <p class="muted">Quản lý profile trình duyệt, phiên đăng nhập và trạng thái xác minh.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-import-chrome-profile">📥 Lấy từ Chrome trên máy</button>
+            <button class="btn btn-primary" id="btn-add-account">+ Thêm tài khoản</button>
+          </div>
+        </header>
+
+        <div id="accounts-list"></div>
+
+        <div class="card">
+          <div class="card-header"><h2>Cách nạp phiên đăng nhập</h2></div>
+          <div class="btn-row">
+            <span class="pill badge-blue">1. Mở Chrome đăng nhập thủ công 1 lần</span>
+            <span class="pill badge-blue">2. Nhập Cookie JSON / chuỗi</span>
+            <span class="pill badge-blue">3. Sao chép profile Chrome có sẵn</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: NGUỒN & ĐÍCH ĐĂNG -->
+      <section id="tab-sources" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h1>Nguồn & Đích đăng</h1>
+            <p class="muted">Quản lý nơi lấy bài và tài khoản hoặc trang Facebook nhận bài.</p>
+          </div>
+        </header>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-header">
+              <div class="btn-row">
+                <h2>Nguồn bài Facebook</h2>
+                <span id="sources-count-pill" class="pill badge-blue">0 NGUỒN</span>
+              </div>
+              <button class="btn btn-sm btn-primary" id="btn-add-source">+ Thêm nguồn</button>
+            </div>
+            <div id="sources-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="btn-row">
+                <h2>Đích đăng Facebook</h2>
+                <span id="dests-count-pill" class="pill badge-blue">0 ĐÍCH</span>
+              </div>
+              <button class="btn btn-sm btn-primary" id="btn-add-dest">+ Thêm đích</button>
+            </div>
+            <div id="destinations-list"></div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-header"><h2>Cào bài & Nhập kho nhanh</h2></div>
+            <p class="muted" style="margin-bottom:12px;">Quét bài mới theo lịch, chỉ cào bài hôm nay hoặc nhập từ thư mục posts.json có sẵn.</p>
+            <div class="btn-row">
+              <button class="btn btn-primary" onclick="runScanTodayToVault()">📅 Cào bài hôm nay vào Kho</button>
+              <button class="btn btn-secondary" onclick="document.getElementById('btn-scan-all').click()">🔍 Quét tất cả nguồn</button>
+              <button class="btn btn-secondary" onclick="document.getElementById('btn-import-folder').click()">📥 Nhập từ posts.json</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header"><h2>Bộ lọc tự động</h2></div>
+            <div class="item-row"><span>Bỏ qua bài không có ảnh</span><span class="pill badge-success">Bật</span></div>
+            <div class="item-row"><span>Chỉ nhận diện nội dung BĐS</span><span class="pill badge-success">Bật</span></div>
+            <div class="item-row"><span>Chống trùng link bài viết</span><span class="pill badge-success">Bật</span></div>
+            <div class="item-row"><span>Chống trùng mã băm nội dung</span><span class="pill badge-success">Bật</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="btn-row">
+              <h2>Nhóm Facebook đã lưu</h2>
+              <span id="sources-groups-pill" class="pill badge-blue">10 NHÓM</span>
+            </div>
+            <button class="btn btn-sm btn-secondary" onclick="document.getElementById('btn-pub-edit-fav-groups').click()">⚙️ Sửa danh sách nhóm</button>
+          </div>
+          <div id="sources-groups-grid" class="group-cards-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 6: CÀI ĐẶT & SỬA BÀI -->
+      <section id="tab-settings" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h1>Cài đặt & Sửa bài</h1>
+            <p class="muted">Quy tắc chuẩn hóa nội dung BĐS, hashtag khu vực, AI viết lại và tương tác trình duyệt.</p>
+          </div>
+          <button class="btn btn-primary" id="btn-save-settings">💾 Lưu tất cả cài đặt</button>
+        </header>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-header"><h2>📞 Quy tắc liên hệ & Sửa bài BĐS</h2></div>
+            <div class="form-group">
+              <label>Thông tin liên hệ thay thế (cuối bài)</label>
+              <input type="text" id="set-contact-replacement" class="input" placeholder="VD: LH 0909.000.000 Tên Bạn" />
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Tên cũ cần xóa kèm SĐT</label>
+                <input type="text" id="set-strip-names" class="input" placeholder="VD: Tên cũ" />
+              </div>
+              <div class="form-group">
+                <label>Số dòng xuống trước Hashtag</label>
+                <input type="number" id="set-hashtag-lines" class="input" min="2" max="5" value="3" />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Chế độ sửa mặc định</label>
+                <select id="set-default-rewrite-mode" class="select">
+                  <option value="rule">Sửa theo quy tắc + Hashtag</option>
+                  <option value="ai">AI viết lại nhẹ + Hashtag</option>
+                  <option value="none">Giữ nguyên gốc</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Câu mở đầu (hỗ trợ Spintax {A|B})</label>
+                <input type="text" id="set-default-prefix" class="input" placeholder="Để trống nếu không dùng" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Footer chung (tùy chọn)</label>
+              <textarea id="set-default-footer" class="textarea" rows="2"></textarea>
+            </div>
+            <div class="form-group">
+              <label>Hashtag chung thêm vào tất cả bài</label>
+              <input type="text" id="set-default-hashtags" class="input" />
+            </div>
+            <div class="form-group">
+              <label>Quy tắc tìm & thay thế chữ</label>
+              <div id="rules-editor"></div>
+              <button class="btn btn-sm btn-secondary" id="btn-add-rule" type="button">+ Thêm quy tắc</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header"><h2>🏷️ Hashtag theo khu vực & Chạy thử</h2></div>
+            <div class="form-group">
+              <label>Hashtag khu vực Phước Hải</label>
+              <textarea id="set-hashtags-phuochai" class="textarea" rows="2"></textarea>
+            </div>
+            <div class="form-group">
+              <label>Hashtag khu vực Đất Đỏ</label>
+              <textarea id="set-hashtags-datdo" class="textarea" rows="2"></textarea>
+            </div>
+            <div class="form-group">
+              <label>Hashtag khu vực khác</label>
+              <textarea id="set-hashtags-other" class="textarea" rows="2"></textarea>
+            </div>
+            <hr class="divider" />
+            <div class="form-group">
+              <label>Chạy thử sửa bài trực tiếp</label>
+              <textarea id="test-rewrite-input" class="textarea" rows="2" placeholder="Dán thử 1 bài BĐS vào đây để xem kết quả..."></textarea>
+              <div class="btn-row" style="margin-top:8px;">
+                <button class="btn btn-sm btn-secondary" id="btn-test-rule" type="button">✨ Thử quy tắc</button>
+                <button class="btn btn-sm btn-primary" id="btn-test-ai" type="button">🤖 Thử AI</button>
+              </div>
+              <pre id="test-rewrite-output" class="test-output hidden"></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-header"><h2>🤖 AI viết lại nhẹ</h2></div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Nhà cung cấp AI</label>
+                <select id="set-ai-provider" class="select">
+                  <option value="gemini">Google Gemini</option>
+                  <option value="openai_compatible">OpenAI / Tương thích</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Model</label>
+                <input type="text" id="set-ai-model" class="input" placeholder="gemini-2.5-flash" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label>API Key (để trống nếu chỉ dùng quy tắc)</label>
+              <input type="password" id="set-ai-api-key" class="input" placeholder="Nhập API Key..." />
+            </div>
+            <div class="form-group">
+              <label>Prompt hướng dẫn AI</label>
+              <textarea id="set-ai-prompt" class="textarea" rows="3"></textarea>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header"><h2>🖱️ Tương tác trình duyệt & Lịch tự động</h2></div>
+            <div class="item-row">
+              <span>Hiển thị con trỏ chuột trực quan</span>
+              <input type="checkbox" id="set-show-cursor" />
+            </div>
+            <div class="item-row">
+              <span>Di chuyển chuột tự nhiên khi chờ</span>
+              <input type="checkbox" id="set-mouse-wander" />
+            </div>
+            <div class="item-row">
+              <span>Giữ Chrome mở khi đăng liên tiếp cùng tài khoản</span>
+              <input type="checkbox" id="set-keep-browser-batch" />
+            </div>
+            <div class="item-row">
+              <span>Tự lướt News Feed đọc bài trong lúc nghỉ giữa 2 bài</span>
+              <input type="checkbox" id="set-idle-browse" />
+            </div>
+            <div class="item-row">
+              <span>Bật thông báo trên Windows (hoàn thành / lỗi / checkpoint)</span>
+              <input type="checkbox" id="set-win-notify" />
+            </div>
+            <div class="form-row" style="margin-top:10px;">
+              <div class="form-group">
+                <label>Số lần tự thử lại khi lỗi tạm thời</label>
+                <input type="number" id="set-max-retry" class="input" min="0" max="3" />
+              </div>
+              <div class="form-group">
+                <label>Nghỉ giữa các lần thử lại (giây)</label>
+                <input type="number" id="set-retry-delay" class="input" min="5" />
+              </div>
+            </div>
+            <div class="form-row" style="margin-top:10px;">
+              <div class="form-group">
+                <label>Chế độ chạy nhiều tác vụ</label>
+                <select id="set-concurrency-mode" class="select">
+                  <option value="round_robin">Luân phiên từng nick (1 → nghỉ → 2 → nghỉ → 3, mở sẵn các Chrome lướt FB)</option>
+                  <option value="parallel_by_account">Song song khác tài khoản, nối tiếp cùng tài khoản</option>
+                  <option value="sequential">Chạy nối tiếp từng tác vụ (xong cái này tới cái khác)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Số tài khoản chạy song song tối đa</label>
+                <input type="number" id="set-max-parallel" class="input" min="1" max="5" />
+              </div>
+            </div>
+            <div class="item-row">
+              <span>Chạy ẩn trình duyệt khi cào bài (tránh chạm chuột)</span>
+              <input type="checkbox" id="set-scrape-headless" />
+            </div>
+            <div class="item-row">
+              <span>Chạy ẩn trình duyệt khi đăng bài (Headless)</span>
+              <input type="checkbox" id="set-headless" />
+            </div>
+            <div class="item-row">
+              <span>Tự động quét & lọc ảnh dính logo / SĐT bên khác khi cào bài</span>
+              <input type="checkbox" id="set-filter-watermark" />
+            </div>
+            <div class="form-group" style="margin-top:10px;">
+              <label>Xử lý khi phát hiện ảnh dính logo / SĐT bên khác</label>
+              <select id="set-watermark-action" class="select">
+                <option value="skip_post">Bỏ cả bài nếu có ảnh dính logo (Khuyên dùng)</option>
+                <option value="drop_images">Chỉ xóa ảnh dính logo, giữ lại ảnh sạch</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Từ khóa logo / SĐT bên khác cần chặn (cách nhau bằng dấu phẩy)</label>
+              <textarea id="set-watermark-keywords" class="textarea" rows="2"></textarea>
+            </div>
+            <div class="form-row" style="margin-top:12px;">
+              <div class="form-group">
+                <label>Tốc độ di chuột</label>
+                <select id="set-mouse-speed" class="select">
+                  <option value="normal">Tự nhiên (Khuyên dùng)</option>
+                  <option value="slow">Chậm rãi</option>
+                  <option value="fast">Nhanh</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Chu kỳ quét Auto (phút)</label>
+                <input type="number" id="set-scan-interval" class="input" min="5" />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Nghỉ giữa 2 bài Auto (giây)</label>
+                <input type="number" id="set-delay-posts" class="input" min="5" />
+              </div>
+              <div class="form-group">
+                <label>Tự duyệt bài mới cào</label>
+                <select id="set-auto-approve" class="select">
+                  <option value="0">Không (Duyệt tay)</option>
+                  <option value="1">Có (Tự vào hàng đợi)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-header"><h2>Khởi chạy & System Tray</h2></div>
+            <div class="btn-row" style="margin-bottom:10px;">
+              <span class="pill badge-success">● Đang chạy nền</span>
+            </div>
+            <p class="muted" id="app-launch-hint" style="margin-bottom:12px;">Mở bằng Mo_Tool.vbs hoặc start.bat. Có thể tắt tool từ Web UI, menu khay hệ thống hoặc Tat_Tool.bat.</p>
+            <div class="btn-row">
+              <button class="btn btn-sm btn-secondary" id="btn-cleanup-posts" type="button">🧹 Dọn bài không ảnh / không phải BĐS</button>
+              <button class="btn btn-sm btn-secondary" id="btn-scan-watermarks" type="button">🛡️ Quét & dọn bài dính logo trên ảnh</button>
+              <button class="btn btn-sm btn-danger" onclick="document.getElementById('btn-shutdown-server').click()" type="button">⏻ Tắt tool</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header"><h2>Thông tin ứng dụng</h2></div>
+            <div class="item-row"><span class="muted">Thư mục cài đặt</span><strong id="app-root-dir">E:\Tool đăng bài</strong></div>
+            <div class="item-row"><span class="muted">Phiên bản hiện tại</span><strong id="app-version-label">--</strong></div>
+            <div class="item-row"><span class="muted">Kho GitHub</span><strong id="app-update-repo">pongpz/fb-repost-studio</strong></div>
+            <div class="item-row"><span class="muted">Địa chỉ Web UI</span><strong>http://localhost:3456</strong></div>
+            <div class="item-row"><span class="muted">Công nghệ</span><strong>Node.js · Express · Playwright · SQLite</strong></div>
+            <div class="btn-row" style="margin-top:12px;">
+              <button class="btn btn-sm btn-secondary" id="btn-check-update" type="button">🔍 Kiểm tra bản mới</button>
+              <button class="btn btn-sm btn-primary" id="btn-apply-update" type="button">⬇️ Cập nhật ngay</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modal-title">Thông tin</h3>
+        <button class="btn-close" id="modal-close">&times;</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

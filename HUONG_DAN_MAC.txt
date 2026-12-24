@@ -1,0 +1,24 @@
+HUONG DAN CAI DAT & SU DUNG FB REPOST STUDIO TREN MACOS
+=========================================================
+
+1. CAI DAT MOI TRUONG TREN MAC (CHI LAM 1 LAN)
+   - Cai Node.js 24 LTS (hoac >= 22.13): https://nodejs.org/
+   - Cai Google Chrome: https://www.google.com/chrome/
+
+2. GIAI NEN FILE ZIP
+   - Giai nen file ZIP vao bat ky thu muc nao (vi du: Desktop hoac Documents).
+   - Thu muc sau khi giai nen ten la: FB_Repost_Studio
+
+3. CAI DAT & KHOI PHUC DU LIEU LAN DAU
+   - Cach 1 (Dung chuot): Bam CHUOT PHAI vao file `Cai_Dat_Mac.command` -> chon `Open` -> chon `Open` lan nua de qua Gatekeeper cua macOS.
+   - Cach 2 (Dung Terminal): Mo Terminal, dan lenh sau (thay duong dan thu muc cua ban):
+       cd ~/Desktop/FB_Repost_Studio && xattr -dr com.apple.quarantine . && chmod +x *.command && ./Cai_Dat_Mac.command
+   - Script se tu dong:
+     + Chuyen toan bo duong dan anh & profile sang thu muc moi tren Mac.
+     + Nap lai cookie dang nhap Facebook cho 4 tai khoan.
+     + Bien dich bo loc logo Apple Vision OCR (neu may co Xcode Command Line Tools).
+
+4. MO & TAT TOOL HANG NGAY
+   - Mo tool: Bam dup `Mo_Tool_Mac.command` (giao dien tu mo tai http://localhost:3456).
+   - Tat tool: Bam nut "Tat tool" tren giao dien Web, hoac bam dup `Tat_Tool_Mac.command`.
+   - Xem log neu can: file `data/server.log`.

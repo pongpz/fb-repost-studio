@@ -1,0 +1,12 @@
+data/
+migration/
+node_modules/
+backup_update_*/
+*.zip
+*.db
+*.db-wal
+*.db-shm
+*.log
+.env
+.DS_Store
+src/ocr_batch_mac

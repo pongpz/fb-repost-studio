@@ -1,0 +1,983 @@
+const fs = require('fs');
+const path = require('path');
+const express = require('express');
+const db = require('./db');
+const browserManager = require('./browserManager');
+const rewriter = require('./rewriter');
+const scheduler = require('./scheduler');
+const updater = require('./updater');
+const importer = require('./importer');
+const imageFilter = require('./imageFilter');
+
+const PORT = Number(process.env.PORT) || 3456;
+const HOST = '127.0.0.1';
+
+function createApp() {
+  db.initDb();
+  const app = express();
+
+  app.use(express.json({ limit: '5mb' }));
+  app.use(express.static(path.join(db.ROOT_DIR, 'public')));
+  app.use('/media', express.static(db.MEDIA_DIR));
+  app.get('/favicon.ico', (req, res) => res.status(204).end());
+
+  // Status
+  app.get('/api/status', (req, res) => {
+    res.json({
+      stats: db.getDashboardStats(),
+      scheduler: scheduler.getState(),
+      settings: db.getAllSettings(),
+      runtime: {
+        rootDir: db.ROOT_DIR,
+        platform: process.platform,
+      },
+    });
+  });
+
+  // Accounts
+  app.get('/api/chrome-profiles', (req, res) => {
+    try {
+      res.json({ profiles: browserManager.listLocalChromeProfiles() });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/accounts/import-chrome-profile', (req, res) => {
+    try {
+      const { profile_folder, name } = req.body || {};
+      if (!profile_folder) {
+        return res.status(400).json({ error: 'Vui lòng chọn profile Chrome.' });
+      }
+      const created = browserManager.cloneLocalChromeProfile(profile_folder, name);
+      res.json(created);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/accounts', (req, res) => {
+    res.json(db.listAccounts());
+  });
+
+  app.post('/api/accounts', (req, res) => {
+    const { name, role, profile_url } = req.body || {};
+    if (!name || !name.trim()) {
+      return res.status(400).json({ error: 'Vui lòng nhập tên tài khoản.' });
+    }
+    const created = db.createAccount({
+      name: name.trim(),
+      role: role || 'both',
+      profile_url: (profile_url || '').trim(),
+    });
+    db.addLog('info', 'account', `Đã thêm tài khoản Chrome "${created.name}".`);
+    res.json(created);
+  });
+
+  app.put('/api/accounts/:id', (req, res) => {
+    const updated = db.updateAccount(Number(req.params.id), req.body || {});
+    if (!updated) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+    res.json(updated);
+  });
+
+  app.delete('/api/accounts/:id', async (req, res) => {
+    const id = Number(req.params.id);
+    await browserManager.closeAccountBrowser(id);
+    db.deleteAccount(id);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/accounts/:id/open-login', async (req, res) => {
+    try {
+      const account = db.getAccountById(Number(req.params.id));
+      if (!account) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+      const result = await browserManager.openLoginWindow(account);
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/accounts/:id/check', async (req, res) => {
+    try {
+      const account = db.getAccountById(Number(req.params.id));
+      if (!account) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+      const updated = await browserManager.checkAccountSession(account);
+      res.json(updated);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/accounts/:id/close', async (req, res) => {
+    await browserManager.closeAccountBrowser(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  app.post('/api/accounts/:id/import-cookies', async (req, res) => {
+    try {
+      const account = db.getAccountById(Number(req.params.id));
+      if (!account) {
+        return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+      }
+      const { cookies, facebookOnly } = req.body || {};
+      if (!cookies) {
+        return res.status(400).json({ error: 'Vui lòng cung cấp nội dung cookie.' });
+      }
+      const result = await browserManager.importCookiesToAccount(account, cookies, {
+        facebookOnly: facebookOnly !== false,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/accounts/:id/fetch-groups', async (req, res) => {
+    try {
+      const account = db.getAccountById(Number(req.params.id));
+      if (!account) {
+        return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+      }
+      const mode = req.body?.mode || 'scan';
+      const result = await browserManager.fetchShareableGroups(account, { mode });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/accounts/:id/groups', (req, res) => {
+    const account = db.getAccountById(Number(req.params.id));
+    if (!account) {
+      return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+    }
+    const items = Array.isArray(account.scanned_groups)
+      ? account.scanned_groups
+      : [];
+    res.json({
+      groups: items.map((g) => g.name),
+      groupItems: items,
+      scannedAt: account.groups_scanned_at || '',
+      total: items.length,
+    });
+  });
+
+  // Sources
+  app.get('/api/sources', (req, res) => {
+    res.json(db.listSources());
+  });
+
+  app.post('/api/sources', (req, res) => {
+    const {
+      name,
+      url,
+      reader_account_id,
+      max_posts_per_scan,
+      enabled,
+      scan_mode,
+      scan_date_from,
+      scan_date_to,
+    } = req.body || {};
+    if (!name || !url) {
+      return res.status(400).json({ error: 'Vui lòng nhập tên và URL nguồn.' });
+    }
+    const created = db.createSource({
+      name: name.trim(),
+      url: url.trim(),
+      reader_account_id: reader_account_id ? Number(reader_account_id) : null,
+      max_posts_per_scan: Number(max_posts_per_scan) || 5,
+      enabled: enabled !== false ? 1 : 0,
+      scan_mode: scan_mode || 'latest',
+      scan_date_from: scan_date_from || '',
+      scan_date_to: scan_date_to || '',
+    });
+    res.json(created);
+  });
+
+  app.put('/api/sources/:id', (req, res) => {
+    const updated = db.updateSource(Number(req.params.id), req.body || {});
+    if (!updated) return res.status(404).json({ error: 'Không tìm thấy nguồn.' });
+    res.json(updated);
+  });
+
+  app.delete('/api/sources/:id', (req, res) => {
+    db.deleteSource(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  app.post('/api/sources/:id/scan', async (req, res) => {
+    req.setTimeout(10 * 60 * 1000);
+    try {
+      const result = await scheduler.runScanSourceNow(Number(req.params.id));
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/sources/scan-all', async (req, res) => {
+    req.setTimeout(10 * 60 * 1000);
+    try {
+      const result = await scheduler.runScanAllNow();
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/sources/scan-today', async (req, res) => {
+    req.setTimeout(10 * 60 * 1000);
+    try {
+      const result = await scheduler.runScanTodayToVaultNow();
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Destinations
+  app.get('/api/destinations', (req, res) => {
+    res.json(db.listDestinations());
+  });
+
+  app.post('/api/destinations', (req, res) => {
+    const {
+      name,
+      type,
+      url,
+      account_id,
+      page_switch_name,
+      footer_text,
+      rewrite_mode,
+      enabled,
+      cooldown_minutes,
+      share_groups,
+      share_groups_json,
+    } = req.body || {};
+    if (!name || !account_id) {
+      return res.status(400).json({ error: 'Vui lòng nhập tên đích và chọn tài khoản Chrome.' });
+    }
+    const created = db.createDestination({
+      name: name.trim(),
+      type: type || 'profile',
+      url: (url || '').trim(),
+      account_id: Number(account_id),
+      page_switch_name: (page_switch_name || '').trim(),
+      footer_text: footer_text || '',
+      rewrite_mode: rewrite_mode || 'rule',
+      enabled: enabled !== false ? 1 : 0,
+      cooldown_minutes: Number(cooldown_minutes) || 15,
+      share_groups,
+      share_groups_json,
+    });
+    res.json(created);
+  });
+
+  app.put('/api/destinations/:id', (req, res) => {
+    const updated = db.updateDestination(Number(req.params.id), req.body || {});
+    if (!updated) return res.status(404).json({ error: 'Không tìm thấy đích đăng.' });
+    res.json(updated);
+  });
+
+  app.delete('/api/destinations/:id', (req, res) => {
+    db.deleteDestination(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  // Posts
+  app.get('/api/posts', (req, res) => {
+    const status = req.query.status || 'all';
+    const saved = req.query.saved || 'all';
+    const search = req.query.search || '';
+    const area = req.query.area || 'all';
+    const todayOnly = req.query.today === '1';
+    const limit = Number(req.query.limit) || 50;
+    const offset = Number(req.query.offset) || 0;
+    const paged = req.query.paged === '1';
+    res.json(
+      db.listPosts({
+        status,
+        saved,
+        search,
+        area,
+        todayOnly,
+        limit,
+        offset,
+        returnTotal: paged,
+      })
+    );
+  });
+
+  app.post('/api/posts/cleanup', (req, res) => {
+    try {
+      const result = db.cleanupNonBdsAndNoImagePosts(rewriter.isRealEstatePost);
+      db.addLog(
+        'info',
+        'system',
+        `Đã dọn kho: xóa ${result.deletedNoImage} bài không ảnh và ${result.deletedNonBds} bài không phải BĐS.`
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/posts/scan-watermarks', async (req, res) => {
+    req.setTimeout(10 * 60 * 1000);
+    try {
+      const { dryRun = false, action = null } = req.body || {};
+      const settings = db.getAllSettings();
+      const effectiveAction = action || settings.watermark_action || 'skip_post';
+      const posts = db.listPosts({ status: 'all', limit: 5000 });
+
+      const postEntries = [];
+      const allPaths = [];
+      for (const p of posts) {
+        const imgs = db.safeJsonParse(p.images_json || '[]', []);
+        const resolved = [];
+        for (const img of imgs) {
+          const abs =
+            img.path && fs.existsSync(img.path)
+              ? img.path
+              : img.file
+              ? path.join(db.MEDIA_DIR, img.file)
+              : null;
+          if (abs && fs.existsSync(abs)) {
+            resolved.push({ img, abs });
+            allPaths.push(abs);
+          }
+        }
+        if (resolved.length > 0) postEntries.push({ post: p, resolved });
+      }
+
+      const ocrMap = new Map();
+      for (let i = 0; i < allPaths.length; i += 120) {
+        const chunk = allPaths.slice(i, i + 120);
+        const part = await imageFilter.runBatchOcr(chunk);
+        for (const [k, v] of part.entries()) ocrMap.set(k, v);
+      }
+
+      const flaggedPosts = [];
+      let deletedPosts = 0;
+      let cleanedImages = 0;
+
+      for (const { post, resolved } of postEntries) {
+        const flaggedSet = new Set();
+        const reasonSet = new Set();
+        for (const r of resolved) {
+          const chk = imageFilter.detectWatermarkFromText(
+            ocrMap.get(r.abs) || '',
+            settings
+          );
+          if (chk.flagged) {
+            flaggedSet.add(r.abs);
+            chk.reasons.forEach((rs) => reasonSet.add(rs));
+          }
+        }
+        if (flaggedSet.size === 0) continue;
+
+        const reasons = Array.from(reasonSet);
+        flaggedPosts.push({
+          id: post.id,
+          preview: (post.original_text || '').slice(0, 70),
+          flaggedCount: flaggedSet.size,
+          totalImages: resolved.length,
+          reasons,
+        });
+
+        if (!dryRun) {
+          if (effectiveAction === 'drop_images' && flaggedSet.size < resolved.length) {
+            const kept = resolved
+              .filter((r) => !flaggedSet.has(r.abs))
+              .map((r) => r.img);
+            db.updatePost(post.id, { images_json: JSON.stringify(kept) });
+            cleanedImages += flaggedSet.size;
+          } else {
+            db.deletePost(post.id);
+            deletedPosts++;
+          }
+        }
+      }
+
+      if (!dryRun) {
+        db.addLog(
+          'info',
+          'system',
+          `Quét logo trên ảnh: phát hiện ${flaggedPosts.length} bài dính logo/SĐT (đã xóa ${deletedPosts} bài, lọc ${cleanedImages} ảnh).`
+        );
+      }
+
+      res.json({
+        scannedPosts: postEntries.length,
+        scannedImages: allPaths.length,
+        flaggedCount: flaggedPosts.length,
+        flaggedPosts,
+        deletedPosts,
+        cleanedImages,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/posts/:id/image/:idx', (req, res) => {
+    const post = db.getPostById(Number(req.params.id));
+    if (!post) return res.status(404).end();
+    const images = db.safeJsonParse(post.images_json || '[]', []);
+    const img = images[Number(req.params.idx)];
+    if (!img) return res.status(404).end();
+    let absPath = null;
+    if (img.path && fs.existsSync(img.path)) {
+      absPath = img.path;
+    } else if (img.file) {
+      const fallback = path.join(db.MEDIA_DIR, img.file);
+      if (fs.existsSync(fallback)) absPath = fallback;
+    }
+    if (!absPath) return res.status(404).end();
+    res.sendFile(absPath);
+  });
+
+  app.post('/api/posts/import-folder', (req, res) => {
+    try {
+      const folderPath = req.body?.folder_path;
+      const result = importer.importFromBdsOutputFolder(folderPath);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/posts/bulk', async (req, res) => {
+    try {
+      const {
+        action,
+        ids,
+        find,
+        replace,
+        prefix,
+        suffix,
+        reapply_rules,
+        status,
+        destination_ids,
+        allow_repost,
+      } = req.body || {};
+      const cleanIds = (Array.isArray(ids) ? ids : [])
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n > 0);
+      if (cleanIds.length === 0) {
+        return res.status(400).json({ error: 'Chưa chọn bài viết nào.' });
+      }
+
+      if (action === 'delete') {
+        const deleted = db.bulkDeletePosts(cleanIds);
+        return res.json({ ok: true, count: deleted });
+      }
+      if (action === 'save' || action === 'unsave') {
+        const updated = db.bulkSetSaved(cleanIds, action === 'save');
+        return res.json({ ok: true, count: updated });
+      }
+      if (action === 'edit') {
+        const settings = db.getAllSettings();
+        let count = 0;
+        for (const id of cleanIds) {
+          const post = db.getPostById(id);
+          if (!post) continue;
+          let text = reapply_rules
+            ? await rewriter.processPostText(post.original_text, {
+                mode: 'rule',
+                settings,
+              })
+            : post.edited_text || post.original_text;
+          if (find) {
+            text = text.split(String(find)).join(String(replace ?? ''));
+          }
+          if (prefix && String(prefix).trim()) {
+            text = `${String(prefix).trim()}\n\n${text}`;
+          }
+          if (suffix && String(suffix).trim()) {
+            text = `${text}\n\n${String(suffix).trim()}`;
+          }
+          db.updatePost(id, {
+            edited_text: text,
+            status: status || post.status,
+          });
+          count++;
+        }
+        return res.json({ ok: true, count });
+      }
+      if (action === 'enqueue') {
+        const destIds = (Array.isArray(destination_ids) ? destination_ids : [])
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n > 0);
+        if (destIds.length === 0) {
+          return res.status(400).json({ error: 'Hãy chọn ít nhất 1 đích đăng.' });
+        }
+        const settings = db.getAllSettings();
+        let jobCount = 0;
+        for (const id of cleanIds) {
+          const post = db.getPostById(id);
+          if (!post) continue;
+          for (const destId of destIds) {
+            const dest = db.getDestinationById(destId);
+            if (!dest) continue;
+            const finalText = await scheduler.buildFinalTextForDestination(
+              post,
+              dest,
+              settings
+            );
+            db.createOrGetJob({
+              post_id: post.id,
+              destination_id: dest.id,
+              final_text: finalText,
+              forceReset: Boolean(allow_repost),
+            });
+            jobCount++;
+          }
+          db.updatePost(post.id, { status: 'approved' });
+        }
+        return res.json({ ok: true, count: jobCount });
+      }
+
+      res.status(400).json({ error: 'Hành động hàng loạt không hợp lệ.' });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.put('/api/posts/:id', (req, res) => {
+    const updated = db.updatePost(Number(req.params.id), req.body || {});
+    if (!updated) return res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+    res.json(updated);
+  });
+
+  app.delete('/api/posts/:id', (req, res) => {
+    db.deletePost(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  app.post('/api/posts/reapply-rules', async (req, res) => {
+    try {
+      const scope = String(req.body?.scope || 'all');
+      const updateQueuedJobs = req.body?.updateQueuedJobs !== false;
+      const settings = db.getAllSettings();
+      const targetPosts =
+        scope === 'pending'
+          ? db.listPosts({ status: 'pending', limit: 100000 })
+          : scope === 'saved'
+          ? db.listPosts({ saved: 'saved', limit: 100000 })
+          : db.listPosts({ limit: 100000 });
+
+      let updatedCount = 0;
+      const updatedPostsById = new Map();
+      for (const p of targetPosts) {
+        const editedText = await rewriter.processPostText(p.original_text, {
+          mode: 'rule',
+          settings,
+        });
+        const updatedPost = db.updatePost(p.id, { edited_text: editedText });
+        if (updatedPost) {
+          updatedPostsById.set(p.id, updatedPost);
+          updatedCount++;
+        }
+      }
+
+      let updatedQueuedJobs = 0;
+      if (updateQueuedJobs && updatedPostsById.size > 0) {
+        const queuedJobs = db.listJobs({ status: 'queued', limit: 10000 });
+        for (const job of queuedJobs) {
+          const updatedPost = updatedPostsById.get(job.post_id);
+          if (!updatedPost) continue;
+          const dest = db.getDestinationById(job.destination_id);
+          if (!dest) continue;
+          const finalText = await scheduler.buildFinalTextForDestination(
+            updatedPost,
+            dest,
+            settings
+          );
+          db.updateJob(job.id, { final_text: finalText });
+          updatedQueuedJobs++;
+        }
+      }
+
+      db.addLog(
+        'info',
+        'posts',
+        `Đã áp dụng lại quy tắc (${scope}): ${updatedCount} bài viết, ${updatedQueuedJobs} bài đang chờ trong hàng đợi.`
+      );
+      res.json({ updatedCount, updatedQueuedJobs, scope });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/posts/:id/rewrite', async (req, res) => {
+    try {
+      const post = db.getPostById(Number(req.params.id));
+      if (!post) return res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      const mode = req.body?.mode || 'rule';
+      const settings = db.getAllSettings();
+      const editedText = await rewriter.processPostText(post.original_text, {
+        mode,
+        settings,
+      });
+      const updated = db.updatePost(post.id, { edited_text: editedText });
+      res.json(updated);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/posts/:id/enqueue', async (req, res) => {
+    try {
+      const post = db.getPostById(Number(req.params.id));
+      if (!post) return res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+
+      const { destination_ids, run_now, dry_run } = req.body || {};
+      const ids = Array.isArray(destination_ids) ? destination_ids.map(Number) : [];
+      if (ids.length === 0) {
+        return res.status(400).json({ error: 'Hãy chọn ít nhất 1 đích đăng.' });
+      }
+
+      const settings = db.getAllSettings();
+      const baseText = post.edited_text || post.original_text;
+      const jobs = [];
+
+      for (const destId of ids) {
+        const dest = db.getDestinationById(destId);
+        if (!dest) continue;
+        const finalText = await scheduler.buildFinalTextForDestination(
+          post,
+          dest,
+          settings
+        );
+        const job = db.createOrGetJob({
+          post_id: post.id,
+          destination_id: dest.id,
+          final_text: finalText,
+        });
+        jobs.push(job);
+      }
+
+      db.updatePost(post.id, { status: 'approved' });
+
+      if (run_now && jobs.length > 0) {
+        const results = [];
+        for (const job of jobs) {
+          const r = await scheduler.runSingleJobNow(job.id, {
+            dryRun: Boolean(dry_run),
+          });
+          results.push({ jobId: job.id, ...r });
+        }
+        return res.json({ jobs, results });
+      }
+
+      res.json({ jobs });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Jobs
+  app.get('/api/jobs', (req, res) => {
+    const status = req.query.status || 'all';
+    const limit = Number(req.query.limit) || 100;
+    res.json(db.listJobs({ status, limit }));
+  });
+
+  app.post('/api/jobs/:id/run', async (req, res) => {
+    try {
+      const dryRun = Boolean(req.body?.dryRun);
+      const result = await scheduler.runSingleJobNow(Number(req.params.id), {
+        dryRun,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/jobs/:id/retry', async (req, res) => {
+    try {
+      const job = db.getJobById(Number(req.params.id));
+      if (!job) return res.status(404).json({ error: 'Không tìm thấy job.' });
+      const post = db.getPostById(job.post_id);
+      const dest = db.getDestinationById(job.destination_id);
+      let finalText = job.final_text;
+      if (post && dest) {
+        finalText = await scheduler.buildFinalTextForDestination(
+          post,
+          dest,
+          db.getAllSettings()
+        );
+      }
+      const updated = db.updateJob(job.id, {
+        final_text: finalText,
+        status: 'queued',
+        error_message: '',
+      });
+      res.json(updated);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/jobs', (req, res) => {
+    if (req.query.status === 'queued') {
+      const deleted = db.clearQueuedJobs();
+      return res.json({ ok: true, deleted });
+    }
+    res.status(400).json({ error: 'Chỉ hỗ trợ xóa hàng loạt với status=queued.' });
+  });
+
+  app.delete('/api/jobs/:id', (req, res) => {
+    db.deleteJob(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  app.post('/api/jobs/run-queue', (req, res) => {
+    try {
+      const {
+        targets,
+        concurrency_mode,
+        max_parallel,
+        destination_id,
+        account_id,
+        max_posts,
+        action_delay_sec,
+        delay_between_posts_sec,
+        share_groups,
+        idle_browse,
+        dry_run,
+      } = req.body || {};
+
+      if (Array.isArray(targets) && targets.length > 0) {
+        const commonOpts = {
+          targets,
+          maxPostsPerAccount: max_posts ? Number(max_posts) : 0,
+          actionDelaySec:
+            action_delay_sec !== undefined && action_delay_sec !== null
+              ? Number(action_delay_sec)
+              : null,
+          delayBetweenPostsSec:
+            delay_between_posts_sec !== undefined && delay_between_posts_sec !== null
+              ? Number(delay_between_posts_sec)
+              : null,
+          shareGroups: Array.isArray(share_groups) ? share_groups : null,
+          idleBrowse: idle_browse !== undefined ? Boolean(idle_browse) : null,
+          dryRun: Boolean(dry_run),
+        };
+        const result =
+          concurrency_mode === 'round_robin'
+            ? scheduler.startRoundRobinQueueRun(commonOpts)
+            : scheduler.startMultiAccountQueueRun({
+                ...commonOpts,
+                concurrencyMode: concurrency_mode || null,
+                maxParallel: max_parallel ? Number(max_parallel) : null,
+              });
+        return res.json(result);
+      }
+
+      const result = scheduler.startQueueRun({
+        destinationId: destination_id ? Number(destination_id) : null,
+        accountId: account_id ? Number(account_id) : null,
+        maxPosts: max_posts ? Number(max_posts) : 0,
+        actionDelaySec:
+          action_delay_sec !== undefined && action_delay_sec !== null
+            ? Number(action_delay_sec)
+            : null,
+        delayBetweenPostsSec:
+          delay_between_posts_sec !== undefined && delay_between_posts_sec !== null
+            ? Number(delay_between_posts_sec)
+            : null,
+        shareGroups: Array.isArray(share_groups) ? share_groups : null,
+        idleBrowse: idle_browse !== undefined ? Boolean(idle_browse) : null,
+        dryRun: Boolean(dry_run),
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Publish Config & Batch Runner
+  app.post('/api/publish/run', (req, res) => {
+    try {
+      const {
+        destination_id,
+        max_posts,
+        action_delay_sec,
+        delay_between_posts_sec,
+        share_groups,
+        order,
+        post_source_mode,
+        dry_run,
+      } = req.body || {};
+      const result = scheduler.startBatchPublish({
+        destinationId: Number(destination_id),
+        maxPosts: Number(max_posts) || 3,
+        actionDelaySec: Number(action_delay_sec) || 2,
+        delayBetweenPostsSec: Number(delay_between_posts_sec) || 60,
+        shareGroups: Array.isArray(share_groups) ? share_groups : null,
+        order: order || 'newest',
+        postSourceMode: post_source_mode || 'unposted',
+        dryRun: Boolean(dry_run),
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/publish/stop', (req, res) => {
+    scheduler.stopCurrentBatch();
+    res.json({ ok: true });
+  });
+
+  app.get('/api/tasks', (req, res) => {
+    const s = db.getAllSettings();
+    res.json({
+      ...scheduler.getState().tasks,
+      mode: s.task_concurrency_mode || 'parallel_by_account',
+      maxParallel: Number(s.max_parallel_accounts) || 2,
+    });
+  });
+
+  app.post('/api/tasks/:id/pause', (req, res) => {
+    scheduler.pauseTask(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  app.post('/api/tasks/:id/resume', (req, res) => {
+    try {
+      const task = scheduler.resumeTask(Number(req.params.id));
+      res.json({ ok: true, task });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/tasks/:id/stop', (req, res) => {
+    scheduler.stopTask(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  // Favorite Groups
+  app.get('/api/favorite-groups', (req, res) => {
+    const settings = db.getAllSettings();
+    const groups = db.safeJsonParse(settings.favorite_groups_json || '[]', []);
+    res.json({ groups });
+  });
+
+  app.put('/api/favorite-groups', async (req, res) => {
+    try {
+      const { urls, groups } = req.body || {};
+      let resolved = [];
+      if (Array.isArray(groups)) {
+        resolved = groups
+          .filter((g) => g && g.name)
+          .map((g) => ({
+            name: String(g.name).trim(),
+            url: String(g.url || '').trim(),
+          }));
+      } else if (Array.isArray(urls)) {
+        resolved = await browserManager.resolveGroupUrls(urls);
+      } else {
+        return res
+          .status(400)
+          .json({ error: 'Vui lòng cung cấp danh sách urls hoặc groups.' });
+      }
+      db.setSettings({ favorite_groups_json: JSON.stringify(resolved) });
+      db.addLog(
+        'info',
+        'account',
+        `Đã cập nhật ${resolved.length} nhóm quen thuộc.`
+      );
+      res.json({ groups: resolved });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Settings
+  app.get('/api/settings', (req, res) => {
+    res.json(db.getAllSettings());
+  });
+
+  app.put('/api/settings', (req, res) => {
+    const updated = db.setSettings(req.body || {});
+    res.json(updated);
+  });
+
+  app.post('/api/settings/test-rewrite', async (req, res) => {
+    try {
+      const { text, mode } = req.body || {};
+      const settings = db.getAllSettings();
+      const result = await rewriter.processPostText(
+        text || 'Xin chào mọi người, hôm nay shop về nhiều mẫu mới lắm ạ!',
+        { mode: mode || 'rule', settings }
+      );
+      res.json({ result });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Logs
+  app.get('/api/logs', (req, res) => {
+    const limit = Number(req.query.limit) || 100;
+    res.json(db.listLogs(limit));
+  });
+
+  app.delete('/api/logs', (req, res) => {
+    db.clearLogs();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/server/shutdown', (req, res) => {
+    res.json({ ok: true });
+    setTimeout(() => process.exit(0), 300);
+  });
+
+  // Auto-updater (GitHub)
+  app.get('/api/update/status', (req, res) => {
+    const s = db.getAllSettings();
+    res.json({
+      local: updater.getLocalVersion(),
+      repo: s.update_repo || 'pongpz/fb-repost-studio',
+      branch: s.update_branch || 'main',
+    });
+  });
+
+  app.get('/api/update/check', async (req, res) => {
+    try {
+      const result = await updater.checkForUpdate();
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/update/apply', async (req, res) => {
+    try {
+      const result = await updater.applyUpdate();
+      res.json(result);
+      updater.scheduleSelfRestart();
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  return app;
+}
+
+if (require.main === module) {
+  const app = createApp();
+  scheduler.recoverInterruptedTasks({ autoPump: true });
+  scheduler.startScheduler();
+  app.listen(PORT, HOST, () => {
+    console.log(`FB Repost Studio đang chạy tại http://${HOST}:${PORT}`);
+  });
+}
+
+module.exports = { createApp };
