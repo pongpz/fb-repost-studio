@@ -6,6 +6,7 @@ const browserManager = require('./browserManager');
 const rewriter = require('./rewriter');
 const scheduler = require('./scheduler');
 const updater = require('./updater');
+const deduper = require('./deduper');
 const importer = require('./importer');
 const imageFilter = require('./imageFilter');
 
@@ -318,6 +319,57 @@ function createApp() {
         `Đã dọn kho: xóa ${result.deletedNoImage} bài không ảnh và ${result.deletedNonBds} bài không phải BĐS.`
       );
       res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/posts/scan-duplicates', (req, res) => {
+    try {
+      const {
+        scope = 'saved',
+        apply = false,
+        action = 'delete',
+        deleteIds = null,
+      } = req.body || {};
+
+      if (!apply) {
+        const posts =
+          scope === 'all'
+            ? db.listPosts({ limit: 5000 })
+            : db.listPosts({ saved: 'saved', limit: 5000 });
+        const result = deduper.findDuplicateClusters(posts);
+        return res.json({ ok: true, scope, ...result });
+      }
+
+      let targetIds = Array.isArray(deleteIds)
+        ? deleteIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)
+        : null;
+
+      if (!targetIds) {
+        const posts =
+          scope === 'all'
+            ? db.listPosts({ limit: 5000 })
+            : db.listPosts({ saved: 'saved', limit: 5000 });
+        const scan = deduper.findDuplicateClusters(posts);
+        targetIds = scan.clusters.flatMap((c) => c.duplicates.map((d) => d.id));
+      }
+
+      let affectedCount = 0;
+      if (targetIds.length > 0) {
+        if (action === 'unsave') {
+          affectedCount = db.bulkSetSaved(targetIds, false);
+        } else {
+          affectedCount = db.bulkDeletePosts(targetIds);
+        }
+      }
+
+      db.addLog(
+        'info',
+        'posts',
+        `Lọc bài trùng (${scope}, ${action}): đã xử lý ${affectedCount} bài trùng lặp.`
+      );
+      res.json({ ok: true, affectedCount, action });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

@@ -1239,6 +1239,100 @@ document.getElementById('btn-check-update').onclick = () =>
   checkForToolUpdate({ silent: false });
 document.getElementById('btn-apply-update').onclick = runToolSelfUpdate;
 
+// Smart BĐS Duplicate Scanner Modal
+async function openDuplicateScannerModal(scope = 'saved') {
+  try {
+    toast('Đang quét & phân tích bài trùng theo thông số lô đất...');
+    const res = await api('/api/posts/scan-duplicates', {
+      method: 'POST',
+      body: JSON.stringify({ scope, apply: false }),
+    });
+    if (!res.clusterCount) {
+      return toast(`Đã quét ${res.totalScanned} bài: không phát hiện bài trùng nào!`);
+    }
+
+    const clustersHtml = res.clusters
+      .map(
+        (c, idx) => `<div class="card" style="padding:10px 12px; margin-bottom:10px;">
+          <div style="font-size:12px; font-weight:700; color:var(--muted); margin-bottom:6px;">Cụm #${idx + 1} (${1 + c.duplicates.length} bài cùng lô/nội dung)</div>
+          <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:8px 10px; margin-bottom:6px;">
+            <div style="font-size:12px;"><strong>✅ Giữ lại · Bài #${c.keeper.id}</strong> <span class="pill badge-success">${esc(c.keeper.status)}</span> <span class="muted">(${c.keeper.image_count} ảnh)</span></div>
+            <div class="muted" style="font-size:12px; margin-top:3px;">${esc(c.keeper.snippet)}</div>
+          </div>
+          ${c.duplicates
+            .map(
+              (d) => `<label style="display:flex; gap:8px; align-items:flex-start; padding:6px 8px; border:1px solid var(--border); border-radius:8px; margin-top:4px; cursor:pointer;">
+                <input type="checkbox" class="dup-del-cb" value="${d.id}" checked style="margin-top:3px;" />
+                <div style="font-size:12px; flex:1;">
+                  <div><strong>Bài #${d.id}</strong> <span class="pill badge-warn">${esc(d.reason)}</span> <span class="pill badge-muted">${esc(d.status)}</span> <span class="muted">(${d.image_count} ảnh)</span></div>
+                  <div class="muted" style="margin-top:2px;">${esc(d.snippet)}</div>
+                </div>
+              </label>`
+            )
+            .join('')}
+        </div>`
+      )
+      .join('');
+
+    openModal(
+      `🧹 Phát hiện ${res.duplicateCount} bài trùng (${res.clusterCount} cụm)`,
+      `<div style="max-width:740px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+          <div class="btn-row">
+            <button type="button" class="btn btn-sm ${scope === 'saved' ? 'btn-primary' : 'btn-secondary'}" id="dup-scope-saved">Chỉ Kho bài</button>
+            <button type="button" class="btn btn-sm ${scope === 'all' ? 'btn-primary' : 'btn-secondary'}" id="dup-scope-all">Tất cả bài</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sm btn-ghost" id="dup-select-all">Chọn hết</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="dup-select-none">Bỏ chọn</button>
+          </div>
+        </div>
+        <div style="max-height:52vh; overflow:auto; padding-right:4px;">${clustersHtml}</div>
+        <div class="btn-row" style="justify-content:flex-end; margin-top:12px;">
+          <button type="button" class="btn btn-secondary" id="btn-dup-unsave">⭐ Bỏ khỏi Kho bài</button>
+          <button type="button" class="btn btn-danger" id="btn-dup-delete">🗑️ Xóa các bài trùng đã chọn</button>
+        </div>
+      </div>`
+    );
+
+    document.getElementById('dup-scope-saved').onclick = () => openDuplicateScannerModal('saved');
+    document.getElementById('dup-scope-all').onclick = () => openDuplicateScannerModal('all');
+    document.getElementById('dup-select-all').onclick = () =>
+      document.querySelectorAll('.dup-del-cb').forEach((c) => (c.checked = true));
+    document.getElementById('dup-select-none').onclick = () =>
+      document.querySelectorAll('.dup-del-cb').forEach((c) => (c.checked = false));
+
+    const runAction = async (action) => {
+      const deleteIds = Array.from(document.querySelectorAll('.dup-del-cb:checked')).map((c) =>
+        Number(c.value)
+      );
+      if (!deleteIds.length) return toast('Chưa chọn bài trùng nào!');
+      const r = await api('/api/posts/scan-duplicates', {
+        method: 'POST',
+        body: JSON.stringify({ scope, apply: true, action, deleteIds }),
+      });
+      closeModal();
+      await loadPosts(false);
+      refreshStatus();
+      toast(
+        action === 'unsave'
+          ? `Đã bỏ ${r.affectedCount} bài trùng khỏi Kho bài.`
+          : `Đã xóa ${r.affectedCount} bài trùng.`
+      );
+    };
+
+    document.getElementById('btn-dup-unsave').onclick = () => runAction('unsave');
+    document.getElementById('btn-dup-delete').onclick = () => runAction('delete');
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+document.getElementById('btn-scan-duplicates').onclick = () =>
+  openDuplicateScannerModal('saved');
+document.getElementById('btn-settings-scan-duplicates').onclick = () =>
+  openDuplicateScannerModal('saved');
+
 setTimeout(() => checkForToolUpdate({ silent: true }), 3000);
 
 document.getElementById('btn-bulk-save').onclick = async () => {

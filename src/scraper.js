@@ -6,6 +6,7 @@ const human = require('./human');
 const browserManager = require('./browserManager');
 const rewriter = require('./rewriter');
 const imageFilter = require('./imageFilter');
+const deduper = require('./deduper');
 
 function formatLocalYmd(d) {
   const y = d.getFullYear();
@@ -592,6 +593,12 @@ async function scrapeSource(
     let skippedNoDate = 0;
     let emptyRounds = 0;
     let olderStreak = 0;
+    const existingPostsForDedup = db.listPosts({ limit: 2000 }).map((p) => ({
+      id: p.id,
+      content_hash: p.content_hash,
+      original_text: p.original_text,
+      _spec: deduper.extractBdsSpecs(p.original_text || ''),
+    }));
     let reachedOlderLimit = false;
     const seenKeys = new Set();
 
@@ -749,11 +756,24 @@ async function scrapeSource(
             }
             existingOldByUrl = db.getPostByExternalKey(extKey);
             const existingOldByHash = db.getPostByContentHash(contentHash);
-            isDuplicateOfOld = Boolean(existingOldByUrl || existingOldByHash);
+            const smartDup = deduper.findDuplicateInList(
+              extracted.text,
+              existingPostsForDedup,
+              contentHash
+            );
+            isDuplicateOfOld = Boolean(
+              existingOldByUrl || existingOldByHash || smartDup
+            );
           } else {
+            const smartDup = deduper.findDuplicateInList(
+              extracted.text,
+              existingPostsForDedup,
+              contentHash
+            );
             if (
               db.getPostByExternalKey(extKey) ||
-              db.getPostByContentHash(contentHash)
+              db.getPostByContentHash(contentHash) ||
+              smartDup
             ) {
               skipped++;
               if (onProgress) {
@@ -879,6 +899,12 @@ async function scrapeSource(
           }
 
           inserted++;
+          existingPostsForDedup.push({
+            id: created.id,
+            content_hash: contentHash,
+            original_text: extracted.text,
+            _spec: deduper.extractBdsSpecs(extracted.text),
+          });
           if (forceTodayToVault) {
             if (isDuplicateOfOld) todayOnlyDuplicate++;
             else savedToVault++;

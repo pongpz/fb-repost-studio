@@ -674,6 +674,63 @@ async function runTests() {
   const localVer = updater.getLocalVersion();
   assert.strictEqual(typeof localVer.shortSha, 'string');
 
+  console.log('9. Testing smart BĐS property duplicate detector (deduper)...');
+  const deduper = require('../src/deduper');
+  const dupClusterTest = deduper.findDuplicateClusters([
+    {
+      id: 300,
+      is_saved: 1,
+      status: 'posted',
+      images_json: '["a.jpg","b.jpg","c.jpg"]',
+      original_text:
+        'Đất gần biển Phước Hải, Khu dân cư đông (Xã Phước Hải)\nDiện tích: 421m2 _ 10m x 39m _ nở hậu 11m _ sẵn 80m2 thổ cư\nGiá 2tỷ4',
+    },
+    {
+      id: 200,
+      is_saved: 1,
+      status: 'pending',
+      images_json: '["a.jpg"]',
+      original_text:
+        'PHƯỚC HỘI - LONG ĐẤT - BRVT; về biển Phước Hải chỉ 4km\nDT 421.8m2 -10m x 39m nở hậu 11m sẵn 80tc\nGiá 2tỷ400 TL',
+    },
+    {
+      id: 100,
+      is_saved: 1,
+      status: 'pending',
+      images_json: '["a.jpg"]',
+      original_text:
+        'MẶT TIỀN CÁCH MẠNG THÁNG TÁM - TT ĐẤT ĐỎ\nDT 722m2 - 10x70m nở hậu 11m - quy hoạch đất ở',
+    },
+    {
+      id: 101,
+      is_saved: 1,
+      status: 'pending',
+      images_json: '["a.jpg"]',
+      original_text:
+        'MẶT TIỀN CÁCH MẠNG THÁNG TÁM - TT ĐẤT ĐỎ\nDT 654m2 - 10x65m - quy hoạch đất ở',
+    },
+    {
+      id: 102,
+      is_saved: 1,
+      status: 'pending',
+      images_json: '["a.jpg"]',
+      original_text:
+        'ĐƯỜNG TRẦN VĂN MẦU - TÁI ĐỊNH CƯ PHƯỚC HẢI\nDT 160m2 - 8x20m full thổ cư',
+    },
+    {
+      id: 103,
+      is_saved: 1,
+      status: 'pending',
+      images_json: '["a.jpg"]',
+      original_text:
+        'ĐƯỜNG LẠC LONG QUÂN - TÁI ĐỊNH CƯ PHƯỚC HẢI\nDT 160m2 - 8x20m full thổ cư',
+    },
+  ]);
+  assert.strictEqual(dupClusterTest.clusterCount, 1);
+  assert.strictEqual(dupClusterTest.clusters[0].keeper.id, 300);
+  assert.strictEqual(dupClusterTest.clusters[0].duplicates[0].id, 200);
+  console.log('   OK: Smart BĐS duplicate detector passed.');
+
   db.closeDb();
   fs.rmSync(tmpPortDb, { force: true });
   console.log('   OK: Portable path normalization passed.');

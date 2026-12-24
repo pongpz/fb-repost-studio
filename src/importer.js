@@ -3,6 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const db = require('./db');
 const rewriter = require('./rewriter');
+const deduper = require('./deduper');
 
 function importFromBdsOutputFolder(folderPath) {
   const cleanDir = String(folderPath || '').trim();
@@ -21,6 +22,12 @@ function importFromBdsOutputFolder(folderPath) {
   }
 
   const settings = db.getAllSettings();
+  const existingPostsForDedup = db.listPosts({ limit: 2000 }).map((p) => ({
+    id: p.id,
+    content_hash: p.content_hash,
+    original_text: p.original_text,
+    _spec: deduper.extractBdsSpecs(p.original_text || ''),
+  }));
   let imported = 0;
   let skippedDuplicate = 0;
   let skippedExisting = 0;
@@ -46,7 +53,16 @@ function importFromBdsOutputFolder(folderPath) {
           .digest('hex')}`;
 
     const contentHash = db.buildContentHash(origText);
-    if (db.getPostByExternalKey(extKey) || db.getPostByContentHash(contentHash)) {
+    const smartDup = deduper.findDuplicateInList(
+      origText,
+      existingPostsForDedup,
+      contentHash
+    );
+    if (
+      db.getPostByExternalKey(extKey) ||
+      db.getPostByContentHash(contentHash) ||
+      smartDup
+    ) {
       skippedExisting++;
       continue;
     }
@@ -102,6 +118,12 @@ function importFromBdsOutputFolder(folderPath) {
       });
     }
     db.updatePost(created.id, { images_json: JSON.stringify(copiedImages) });
+    existingPostsForDedup.push({
+      id: created.id,
+      content_hash: contentHash,
+      original_text: origText,
+      _spec: deduper.extractBdsSpecs(origText),
+    });
     imported++;
   }
 
