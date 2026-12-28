@@ -3,6 +3,7 @@ const path = require('path');
 const db = require('./db');
 const human = require('./human');
 const browserManager = require('./browserManager');
+const rewriter = require('./rewriter');
 
 function stripGroupSearchSymbols(name) {
   return String(name || '')
@@ -640,6 +641,22 @@ async function executePostJob(
 
       let selectedGroups = [];
 
+      let textToPost = job.final_text || '';
+      if (textToPost.trim()) {
+        const phoneGuard = rewriter.sanitizeForeignPhones(textToPost, settings);
+        if (phoneGuard.removedPhones.length > 0) {
+          textToPost = phoneGuard.text;
+          if (!dryRun) {
+            db.updateJob(job.id, { final_text: textToPost });
+          }
+          db.addLog(
+            'warn',
+            'poster',
+            `🛡️ Đã tự động chặn và xóa SĐT lạ (${phoneGuard.removedPhones.join(', ')}) trước khi đăng bài #${post.id}.`
+          );
+        }
+      }
+
       if (usePostCreatePage) {
         const textbox = page
           .locator('div[role="textbox"][contenteditable="true"]')
@@ -647,8 +664,8 @@ async function executePostJob(
         await human.humanClick(page, textbox, { speed });
         await actionPause(page, actionDelayMs, { speed, wander: wanderEnabled });
 
-        if (job.final_text && job.final_text.trim()) {
-          await human.humanType(page, job.final_text, speed);
+        if (textToPost && textToPost.trim()) {
+          await human.humanType(page, textToPost, speed);
           await actionPause(page, actionDelayMs, { speed, wander: wanderEnabled });
         }
 
@@ -731,8 +748,8 @@ async function executePostJob(
         await human.humanClick(page, textbox, { speed });
         await human.randomDelay(400, 900);
 
-        if (job.final_text && job.final_text.trim()) {
-          await human.humanType(page, job.final_text, speed);
+        if (textToPost && textToPost.trim()) {
+          await human.humanType(page, textToPost, speed);
           await human.randomDelay(700, 1400);
         }
 

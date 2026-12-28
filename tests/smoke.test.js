@@ -225,6 +225,75 @@ async function runTests() {
   assert.ok(!otherPost.includes('#phuochai'));
   assert.ok(!otherPost.includes('#datdo'));
 
+  const wrappedPost = rewriter.applyRuleEdits(
+    'ĐẤT ĐỎ - MẶT TIỀN ĐƯỜNG\nGiá: 1 tỷ 499 (bớt lộc)\nLiên hệ:0966111222 xem đất làm\nviệc chủ giá tốt\n#bdsphuochai',
+    bdsSettings
+  );
+  assert.ok(!wrappedPost.includes('0966111222'));
+  assert.ok(!wrappedPost.includes('việc chủ giá tốt'));
+  assert.ok(wrappedPost.includes('Giá: 1 tỷ 499 (bớt lộc)'));
+  assert.ok(wrappedPost.includes('LH 0900.111.222 Minh'));
+
+  const midLineRoad = rewriter.applyRuleEdits(
+    'Mặt tiền ĐT 44A Phước Hải - Giá 2 tỷ (LH: 0911.222.333 xem đất)',
+    bdsSettings
+  );
+  assert.ok(midLineRoad.includes('Mặt tiền ĐT 44A Phước Hải - Giá 2 tỷ'));
+  assert.ok(!midLineRoad.includes('0911.222.333'));
+
+  const emojiPhone = rewriter.applyRuleEdits(
+    'Bán đất Phước Hải 100m2\n📞0966111222 gặp Lan',
+    bdsSettings
+  );
+  assert.ok(!emojiPhone.includes('0966111222'));
+  assert.ok(!emojiPhone.includes('📞'));
+
+  const nonPhoneText = 'Ngày 03/05/2026 - 100m2 - ĐT 44A - 645m2 - 6,5km';
+  assert.deepStrictEqual(rewriter.findForeignPhones(nonPhoneText, bdsSettings), []);
+  assert.ok(rewriter.applyRuleEdits(nonPhoneText, bdsSettings).includes(nonPhoneText));
+
+  const sanRes = rewriter.sanitizeForeignPhones(
+    'Bán đất Phước Hải\nLiên hệ ngay 0966111222\nLH 0900.111.222 Minh\n\n\n#phuochai',
+    bdsSettings
+  );
+  assert.strictEqual(sanRes.removedPhones.length, 1);
+  assert.ok(!sanRes.text.includes('0966111222'));
+  assert.ok(sanRes.text.includes('LH 0900.111.222 Minh'));
+  assert.ok(sanRes.text.includes('#phuochai'));
+
+  const { scrubLeakedForeignPhonesOnStartup } = require('../src/server');
+  const tmpScrubDb = path.join(os.tmpdir(), `fb_scrub_test_${Date.now()}.db`);
+  db.initDb(tmpScrubDb);
+  db.setSettings({ contact_replacement: 'LH 0900.111.222 Minh', strip_phone_and_names: 'Lan' });
+  const scAcc = db.createAccount({ name: 'Scrub Acc', role: 'both' });
+  const scSrc = db.createSource({ name: 'Scrub Src', url: 'https://facebook.com/s' });
+  const scDest = db.createDestination({ name: 'Scrub Dest', type: 'profile', url: '', account_id: scAcc.id });
+  const scLeaked = db.createPost({
+    source_id: scSrc.id,
+    external_key: 'scrub_leaked_1',
+    original_text: 'Bán đất 100m2\nLH 0966111222',
+    edited_text: 'Bán đất 100m2\nLiên hệ:0966111222 xem đất làm\nviệc chủ giá tốt\nLH 0900.111.222 Minh',
+  });
+  const scClean = db.createPost({
+    source_id: scSrc.id,
+    external_key: 'scrub_clean_1',
+    original_text: 'Bán đất 200m2',
+    edited_text: 'Bán đất 200m2\nLH 0900.111.222 Minh',
+  });
+  const scJob = db.createOrGetJob({
+    post_id: scLeaked.id,
+    destination_id: scDest.id,
+    final_text: 'Bán đất 100m2\nLH 0966111222\nLH 0900.111.222 Minh',
+  });
+  const scrubOut = scrubLeakedForeignPhonesOnStartup();
+  assert.strictEqual(scrubOut.cleanedPosts, 1);
+  assert.strictEqual(scrubOut.cleanedJobs, 1);
+  assert.ok(!db.getPostById(scLeaked.id).edited_text.includes('0966111222'));
+  assert.strictEqual(db.getPostById(scClean.id).edited_text, 'Bán đất 200m2\nLH 0900.111.222 Minh');
+  assert.ok(!db.getJobById(scJob.id).final_text.includes('0966111222'));
+  db.closeDb();
+  fs.rmSync(tmpScrubDb, { force: true });
+
   console.log('   OK: Rewriter passed.');
 
   console.log('3. Testing human.js Bezier & real Playwright interaction...');

@@ -1118,8 +1118,42 @@ function createApp() {
   return app;
 }
 
+function scrubLeakedForeignPhonesOnStartup() {
+  const settings = db.getAllSettings();
+  if (rewriter.extractNormalizedPhones(settings.contact_replacement || '').length === 0) {
+    return { cleanedPosts: 0, cleanedJobs: 0 };
+  }
+  let cleanedPosts = 0;
+  for (const p of db.listPosts({ limit: 100000 })) {
+    if (!p.edited_text) continue;
+    if (rewriter.findForeignPhones(p.edited_text, settings).length > 0) {
+      const res = rewriter.sanitizeForeignPhones(p.edited_text, settings);
+      db.updatePost(p.id, { edited_text: res.text });
+      cleanedPosts++;
+    }
+  }
+  let cleanedJobs = 0;
+  for (const j of db.listJobs({ status: 'queued', limit: 10000 })) {
+    if (!j.final_text) continue;
+    if (rewriter.findForeignPhones(j.final_text, settings).length > 0) {
+      const res = rewriter.sanitizeForeignPhones(j.final_text, settings);
+      db.updateJob(j.id, { final_text: res.text });
+      cleanedJobs++;
+    }
+  }
+  if (cleanedPosts > 0 || cleanedJobs > 0) {
+    db.addLog(
+      'warn',
+      'startup',
+      `🛡️ Khởi động: Đã tự động dọn SĐT lạ khỏi ${cleanedPosts} bài viết và ${cleanedJobs} bài chờ đăng.`
+    );
+  }
+  return { cleanedPosts, cleanedJobs };
+}
+
 if (require.main === module) {
   const app = createApp();
+  scrubLeakedForeignPhonesOnStartup();
   scheduler.recoverInterruptedTasks({ autoPump: true });
   scheduler.startScheduler();
   app.listen(PORT, HOST, () => {
@@ -1127,4 +1161,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createApp };
+module.exports = { createApp, scrubLeakedForeignPhonesOnStartup };

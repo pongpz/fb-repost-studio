@@ -739,6 +739,7 @@ async function buildFinalTextForDestination(post, destination, settings) {
     destination.rewrite_mode !== 'ai'
   ) {
     let out = post.edited_text.trim();
+    out = rewriter.sanitizeForeignPhones(out, settings).text;
     const destFooter = rewriter.expandSpintax(destination.footer_text || '').trim();
     if (destFooter && !out.includes(destFooter)) {
       out = `${out}\n\n${destFooter}`;

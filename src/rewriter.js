@@ -34,7 +34,155 @@ function escapeRegex(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function stripTrailingContactAndTags(text, namesCsv = '') {
+function extractNormalizedPhones(str) {
+  const out = [];
+  const rx = /(?<![\d/])(?:\+?84\s*\(0\)|\+?84|0)(?:[.\-\s\u00a0_]?\d){8,10}(?![\d/])/g;
+  for (const m of String(str || '').matchAll(rx)) {
+    const raw = m[0];
+    if (/^\d{2}[.\-]\d{2}[.\-](?:19|20)\d{2}/.test(raw)) continue;
+    let d = raw.replace(/\D/g, '');
+    if (d.startsWith('840') && (d.length === 11 || d.length === 12)) {
+      d = '0' + d.slice(3);
+    } else if (d.startsWith('84') && (d.length === 10 || d.length === 11)) {
+      d = '0' + d.slice(2);
+    }
+    if ((d.length === 10 || d.length === 11) && /^(02|03|05|07|08|09)/.test(d)) {
+      out.push({ raw, digits: d, index: m.index, end: m.index + raw.length });
+    }
+  }
+  return out;
+}
+
+function buildNamePattern(namesCsv = '') {
+  const namesList = String(namesCsv || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const nameAlts = [];
+  for (const n of namesList) {
+    nameAlts.push(escapeRegex(n.toLowerCase()));
+    const plain = removeDiacritics(n.toLowerCase());
+    if (plain !== n.toLowerCase()) nameAlts.push(escapeRegex(plain));
+  }
+  return nameAlts.length > 0 ? nameAlts.join('|') : null;
+}
+
+function findForeignPhones(text, settings = {}) {
+  const ownerPhones = new Set(
+    extractNormalizedPhones(settings.contact_replacement || '').map((p) => p.digits)
+  );
+  if (ownerPhones.size === 0 && !(settings.strip_phone_and_names || '').trim()) {
+    return [];
+  }
+  return extractNormalizedPhones(text).filter((p) => !ownerPhones.has(p.digits));
+}
+
+function scrubRemainingForeignPhones(text, ownerPhones) {
+  let out = String(text || '');
+  const remaining = extractNormalizedPhones(out).filter((p) => !ownerPhones.has(p.digits));
+  if (remaining.length === 0) return out;
+  for (let i = remaining.length - 1; i >= 0; i--) {
+    const p = remaining[i];
+    const prefixStart = Math.max(0, p.index - 24);
+    const prefix = out.slice(prefixStart, p.index);
+    const cueMatch = prefix.match(
+      /(?:\s*[\-–—|,:(]\s*)?(?:\b(?:lh|liên hệ|lien he|zalo|call|sđt|sdt|số điện thoại|so dien thoai|điện thoại|dien thoai|hotline|gọi|goi|alo|ib|inbox|tel|phone|đt|dt)\b\s*[:.]?\s*)$/iu
+    );
+    const cutStart = cueMatch ? prefixStart + cueMatch.index : p.index;
+    out = `${out.slice(0, cutStart)} ${out.slice(p.end)}`;
+  }
+  return out
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/\n{4,}/g, '\n\n\n')
+    .trim();
+}
+
+function cleanForeignPhoneLines(text, namesCsv = '', ownerContact = '') {
+  const ownerPhones = new Set(extractNormalizedPhones(ownerContact).map((p) => p.digits));
+  const namePattern = buildNamePattern(namesCsv);
+  const rawLines = String(text || '').split(/\r?\n/);
+  const cleanedLines = [];
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const rawLine = rawLines[i];
+    const trimmed = rawLine.trim();
+    const foreignPhones = extractNormalizedPhones(trimmed).filter((p) => !ownerPhones.has(p.digits));
+    if (foreignPhones.length === 0) {
+      cleanedLines.push(rawLine);
+      continue;
+    }
+
+    const startsWithContact =
+      /^[^\p{L}\p{N}]*(?:lh|liên hệ|lien he|zalo|call|sđt|sdt|đt|dt|điện thoại|dien thoai|hotline|gọi|goi|alo|ib|inbox|tel|phone|em\s+|anh\s+|chị\s+|chi\s+|mr\.?\s*|ms\.?\s*|(?:\+?84\s*\(0\)|\+?84|0)[.\-\s\u00a0_]?\d)/iu.test(
+        trimmed
+      ) ||
+      (namePattern &&
+        new RegExp(`^[^\\p{L}\\p{N}]*(?:${namePattern})\\b`, 'iu').test(trimmed));
+
+    if (startsWithContact) {
+      const nextTrimmed = (rawLines[i + 1] || '').trim();
+      const hasRealEstateSpec = /(?:\bm2\b|\btỷ\b|\bty\b|\btriệu\b|\bdt\b|\bngang\b|\bthổ cư\b)/i.test(
+        nextTrimmed
+      );
+      if (
+        nextTrimmed &&
+        nextTrimmed.length <= 50 &&
+        !hasRealEstateSpec &&
+        (/^(?:việc|viec|làm việc|lam viec|lv\b|gặp|gap\b|xem đất|xem dat|xem nhà|xem nha|chủ|chu\b|giá tốt|gia tot|thương lượng|thuong luong|trực tiếp|truc tiep|để|de\b|tư vấn|tu van|chính chủ|chinh chu)/i.test(
+          nextTrimmed
+        ) ||
+          (namePattern && new RegExp(`^(?:${namePattern})\\b`, 'iu').test(nextTrimmed)))
+      ) {
+        i++;
+      }
+      continue;
+    }
+
+    const firstForeign = extractNormalizedPhones(rawLine).find((p) => !ownerPhones.has(p.digits));
+    if (firstForeign) {
+      const windowStart = Math.max(0, firstForeign.index - 45);
+      const prefixWindow = rawLine.slice(windowStart, firstForeign.index);
+      const cueMatch = prefixWindow.match(
+        /(?:\s*[\-–—|,:(]\s*)?(?:\b(?:lh|liên hệ|lien he|zalo|call|sđt|sdt|số điện thoại|so dien thoai|điện thoại|dien thoai|hotline|gọi|goi|alo|ib|inbox|tel|phone)\b|(?:\b(?:đt|dt)\b(?=\s*[:.]?\s*(?:\+?84|0))))/iu
+      );
+      const sepMatch = prefixWindow.match(/\s*[\-–—|,:(]+\s*$/);
+      const cutIndex = cueMatch
+        ? windowStart + cueMatch.index
+        : sepMatch
+        ? windowStart + sepMatch.index
+        : firstForeign.index;
+      if (cutIndex > 0) {
+        const kept = scrubRemainingForeignPhones(
+          rawLine.slice(0, cutIndex).replace(/[\s\-–—|,:(]+$/g, '').trimEnd(),
+          ownerPhones
+        );
+        if (kept) cleanedLines.push(kept);
+      }
+    }
+  }
+
+  return scrubRemainingForeignPhones(cleanedLines.join('\n'), ownerPhones);
+}
+
+function sanitizeForeignPhones(text, settings = {}) {
+  const input = String(text || '');
+  const foreign = findForeignPhones(input, settings);
+  if (foreign.length === 0) {
+    return { text: input, removedPhones: [] };
+  }
+  const cleaned = cleanForeignPhoneLines(
+    input,
+    settings.strip_phone_and_names || '',
+    settings.contact_replacement || ''
+  ).replace(/\n{4,}/g, '\n\n\n');
+  return {
+    text: cleaned,
+    removedPhones: foreign.map((p) => p.raw),
+  };
+}
+
+function stripTrailingContactAndTags(text, namesCsv = '', ownerContact = '') {
   let out = String(text || '');
 
   // Strip trailing Facebook UI noise
@@ -46,24 +194,19 @@ function stripTrailingContactAndTags(text, namesCsv = '') {
   // Strip trailing hashtags at the end of the post
   out = out.replace(/(\s*#[\p{L}\p{N}_]+)+\s*$/gu, '').trim();
 
-  const namesList = String(namesCsv || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const nameAlts = [];
-  for (const n of namesList) {
-    nameAlts.push(escapeRegex(n.toLowerCase()));
-    const plain = removeDiacritics(n.toLowerCase());
-    if (plain !== n.toLowerCase()) nameAlts.push(escapeRegex(plain));
-  }
-  const namePattern = nameAlts.length > 0 ? nameAlts.join('|') : null;
+  const ownerPhones = new Set(extractNormalizedPhones(ownerContact).map((p) => p.digits));
+  const namePattern = buildNamePattern(namesCsv);
 
   const phoneRegex =
     /(?:0|\+?84)[\s.\-]?\d{2,3}[\s.\-]?\d{3}[\s.\-]?\d{3,4}/i;
   const contactCueRegex =
     /(?:^|[\s\-–—|,.:;])(?:lh|liên hệ|lien he|zalo|call|sđt|sdt|đt|dt|hotline|gặp|gap)\b/i;
 
-  const lines = out.split(/\r?\n/);
+  // Pass 1: Full-text scan for ANY foreign phone numbers anywhere in the post
+  const pass1 = cleanForeignPhoneLines(out, namesCsv, ownerContact);
+
+  // Pass 2: Trailing contact/name/hashtag cleanup
+  const lines = pass1 ? pass1.split(/\r?\n/) : [];
   let inspected = 0;
   while (lines.length > 0 && inspected < 4) {
     const rawLine = lines[lines.length - 1];
@@ -75,7 +218,8 @@ function stripTrailingContactAndTags(text, namesCsv = '') {
     inspected++;
 
     const lower = trimmed.toLowerCase();
-    const hasPhone = phoneRegex.test(trimmed);
+    const foreignPhones = extractNormalizedPhones(trimmed).filter((p) => !ownerPhones.has(p.digits));
+    const hasPhone = foreignPhones.length > 0 || (ownerPhones.size === 0 && phoneRegex.test(trimmed));
     const hasName = namePattern
       ? new RegExp(`(?:^|\\s)(?:${namePattern})(?:\\s|$|[.,!?;:])`, 'i').test(
           lower
@@ -86,12 +230,12 @@ function stripTrailingContactAndTags(text, namesCsv = '') {
     if (hasPhone || (hasName && (hasCue || trimmed.length <= 40 || /\b(?:nắm chủ|lv chủ|làm việc chủ|chủ gửi|chính chủ|đất biển)\b/i.test(lower)))) {
       // Check if contact starts the line (ignoring leading emojis/symbols)
       const startsWithContact =
-        /^(?:[^\p{L}\p{N}]*\s)*(?:lh|liên hệ|lien he|zalo|call|sđt|sdt|đt|dt|hotline|em\s+|(?:0|\+?84)[\s.\-]?\d)/iu.test(
+        /^[^\p{L}\p{N}]*(?:lh|liên hệ|lien he|zalo|call|sđt|sdt|đt|dt|hotline|em\s+|(?:0|\+?84)[.\-\s\u00a0_]?\d)/iu.test(
           trimmed
         ) ||
         (namePattern &&
           new RegExp(
-            `^(?:[^\\p{L}\\p{N}]*\\s)*(?:${namePattern})\\b`,
+            `^[^\\p{L}\\p{N}]*(?:${namePattern})\\b`,
             'iu'
           ).test(trimmed));
 
@@ -177,7 +321,8 @@ function applyRuleEdits(text, settings = {}, destination = null) {
   ) {
     out = stripTrailingContactAndTags(
       out,
-      settings.strip_phone_and_names || ''
+      settings.strip_phone_and_names || '',
+      settings.contact_replacement || ''
     );
   }
 
@@ -361,8 +506,13 @@ async function processPostText(
 
   let workingText = baseText;
   if (mode === 'ai' && baseText.trim().length > 0) {
+    const preCleanedForAi = stripTrailingContactAndTags(
+      baseText,
+      cfg.strip_phone_and_names || '',
+      cfg.contact_replacement || ''
+    );
     try {
-      workingText = await rewriteWithAI(baseText, cfg);
+      workingText = await rewriteWithAI(preCleanedForAi || baseText, cfg);
     } catch (err) {
       db.addLog(
         'warn',
@@ -402,6 +552,9 @@ module.exports = {
   expandSpintax,
   removeDiacritics,
   isRealEstatePost,
+  extractNormalizedPhones,
+  findForeignPhones,
+  sanitizeForeignPhones,
   stripTrailingContactAndTags,
   detectLocationHashtags,
   stripMarkdownForFacebook,
