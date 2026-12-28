@@ -13,7 +13,15 @@ try {
   exit 0
 } catch {}
 
+# Clean up any stale orphan tray.ps1 processes
+Get-CimInstance Win32_Process | Where-Object {
+  $_.ProcessId -ne $PID -and $_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*tray.ps1*'
+} | ForEach-Object {
+  Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+}
+
 $script:NodeProc = $null
+$script:IsRestarting = $false
 
 function Start-ServerProc {
   $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -60,9 +68,11 @@ $itemOpen.Add_Click({ Start-Process $Url })
 
 $itemRestart = $menu.Items.Add('Khoi dong lai Server')
 $itemRestart.Add_Click({
+  $script:IsRestarting = $true
   Stop-ServerProc
   Start-Sleep -Milliseconds 400
   Start-ServerProc
+  $script:IsRestarting = $false
 })
 
 $itemExit = $menu.Items.Add('Tat FB Repost Studio')
@@ -75,5 +85,24 @@ $itemExit.Add_Click({
 
 $tray.ContextMenuStrip = $menu
 $tray.Add_DoubleClick({ Start-Process $Url })
+
+$watchTimer = New-Object System.Windows.Forms.Timer
+$watchTimer.Interval = 3000
+$watchTimer.Add_Tick({
+  if (-not $script:IsRestarting -and $script:NodeProc -and $script:NodeProc.HasExited) {
+    $listening = $false
+    try {
+      $null = Invoke-RestMethod -Uri $StatusUrl -TimeoutSec 1
+      $listening = $true
+    } catch {}
+    if (-not $listening) {
+      $watchTimer.Stop()
+      $tray.Visible = $false
+      $tray.Dispose()
+      [System.Windows.Forms.Application]::Exit()
+    }
+  }
+})
+$watchTimer.Start()
 
 [System.Windows.Forms.Application]::Run()

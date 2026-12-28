@@ -302,7 +302,11 @@ async function refreshStatus() {
     lastSchedulerBusy = Boolean(data.scheduler.busy);
     lastActiveTaskCount = activeCount;
   } catch {
-    // ignore polling error
+    const pill = document.getElementById('scheduler-pill');
+    if (pill) {
+      pill.className = 'pill badge-danger';
+      pill.textContent = '● Server đã tắt';
+    }
   }
 }
 
