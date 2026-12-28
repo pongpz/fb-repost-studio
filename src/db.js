@@ -942,9 +942,9 @@ function listPosts({
   if (todayOnly) {
     const { todayYmd, startIso, endIso } = getLocalDayBoundsIso();
     where.push(
-      "p.source_id IS NOT NULL AND ((p.post_date != '' AND p.post_date = ?) OR (p.post_date = '' AND p.scraped_at >= ? AND p.scraped_at <= ?))"
+      "p.source_id IS NOT NULL AND ((p.scraped_at >= ? AND p.scraped_at <= ?) OR (p.post_date != '' AND p.post_date = ?))"
     );
-    params.push(todayYmd, startIso, endIso);
+    params.push(startIso, endIso, todayYmd);
   }
   if (area && area !== 'all') {
     if (area === 'phuoc_hai') {
@@ -1256,9 +1256,9 @@ function getDashboardStats() {
   const { todayYmd, startIso, endIso } = getLocalDayBoundsIso();
   const todayPosts = d
     .prepare(
-      "SELECT COUNT(*) AS c FROM posts WHERE source_id IS NOT NULL AND ((post_date != '' AND post_date = ?) OR (post_date = '' AND scraped_at >= ? AND scraped_at <= ?))"
+      "SELECT COUNT(*) AS c FROM posts WHERE source_id IS NOT NULL AND ((scraped_at >= ? AND scraped_at <= ?) OR (post_date != '' AND post_date = ?))"
     )
-    .get(todayYmd, startIso, endIso).c;
+    .get(startIso, endIso, todayYmd).c;
   const unpostedPosts = d
     .prepare("SELECT COUNT(*) AS c FROM posts WHERE status != 'posted'")
     .get().c;

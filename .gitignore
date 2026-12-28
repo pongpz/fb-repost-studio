@@ -10,3 +10,6 @@ backup_update_*/
 .env
 .DS_Store
 src/ocr_batch_mac
+*.csv
+*.xlsx
+bao_cao_*.md
