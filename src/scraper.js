@@ -597,6 +597,7 @@ async function scrapeSource(
       id: p.id,
       content_hash: p.content_hash,
       original_text: p.original_text,
+      post_date: p.post_date || '',
       _spec: deduper.extractBdsSpecs(p.original_text || ''),
     }));
     let reachedOlderLimit = false;
@@ -728,18 +729,34 @@ async function scrapeSource(
           }
 
           const contentHash = db.buildContentHash(extracted.text);
+          const effectivePostDate = postDate || todayYmd;
           let isDuplicateOfOld = false;
           let existingOldByUrl = null;
-          if (forceTodayToVault) {
-            if (
-              db.getTodayPostByKeyOrHash(
-                extKey,
-                contentHash,
-                todayYmd,
-                startIso,
-                endIso
-              )
-            ) {
+          let finalExtKey = extKey;
+          if (useDateFilter) {
+            const alreadyOnTargetDate =
+              forceTodayToVault || scanMode === 'today'
+                ? db.getTodayPostByKeyOrHash(
+                    extKey,
+                    contentHash,
+                    todayYmd,
+                    startIso,
+                    endIso
+                  )
+                : db.getPostByKeyOrHashOnDate(
+                    extKey,
+                    contentHash,
+                    effectivePostDate
+                  );
+            const sameDayPosts = existingPostsForDedup.filter(
+              (p) => p.post_date === effectivePostDate
+            );
+            const sameDaySmartDup = deduper.findDuplicateInList(
+              extracted.text,
+              sameDayPosts,
+              contentHash
+            );
+            if (alreadyOnTargetDate || sameDaySmartDup) {
               skipped++;
               if (onProgress) {
                 onProgress({
@@ -755,14 +772,21 @@ async function scrapeSource(
               continue;
             }
             existingOldByUrl = db.getPostByExternalKey(extKey);
+            if (existingOldByUrl) {
+              finalExtKey = `${extKey}#date:${effectivePostDate}`;
+              if (db.getPostByExternalKey(finalExtKey)) {
+                skipped++;
+                continue;
+              }
+            }
             const existingOldByHash = db.getPostByContentHash(contentHash);
-            const smartDup = deduper.findDuplicateInList(
+            const smartDupOld = deduper.findDuplicateInList(
               extracted.text,
               existingPostsForDedup,
               contentHash
             );
             isDuplicateOfOld = Boolean(
-              existingOldByUrl || existingOldByHash || smartDup
+              existingOldByUrl || existingOldByHash || smartDupOld
             );
           } else {
             const smartDup = deduper.findDuplicateInList(
@@ -792,16 +816,13 @@ async function scrapeSource(
           const autoApprove = settings.auto_approve_scraped === '1';
           const created = db.createPost({
             source_id: source.id,
-            external_key:
-              forceTodayToVault && existingOldByUrl
-                ? `${extKey}#today:${todayYmd}`
-                : extKey,
+            external_key: finalExtKey,
             source_url: normUrl || page.url() || source.url,
             original_text: extracted.text,
             edited_text: editedText,
             images_json: '[]',
             status: autoApprove ? 'approved' : 'pending',
-            is_saved: forceTodayToVault ? (isDuplicateOfOld ? 0 : 1) : 0,
+            is_saved: useDateFilter ? (isDuplicateOfOld ? 0 : 1) : 0,
             post_date: postDate || '',
           });
 
@@ -903,9 +924,10 @@ async function scrapeSource(
             id: created.id,
             content_hash: contentHash,
             original_text: extracted.text,
+            post_date: effectivePostDate,
             _spec: deduper.extractBdsSpecs(extracted.text),
           });
-          if (forceTodayToVault) {
+          if (useDateFilter) {
             if (isDuplicateOfOld) todayOnlyDuplicate++;
             else savedToVault++;
           }

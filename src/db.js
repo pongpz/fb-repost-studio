@@ -756,6 +756,25 @@ function getTodayPostByKeyOrHash(
     .get(todayYmd, startIso, endIso, externalKey || '', contentHash || '');
 }
 
+function getPostByKeyOrHashOnDate(externalKey, contentHash, targetYmd) {
+  const key = externalKey || '';
+  return getDb()
+    .prepare(
+      `SELECT * FROM posts
+       WHERE source_id IS NOT NULL
+         AND post_date = ?
+         AND (external_key IN (?, ?, ?) OR (content_hash != '' AND content_hash = ?))
+       LIMIT 1`
+    )
+    .get(
+      targetYmd || '',
+      key,
+      `${key}#date:${targetYmd || ''}`,
+      `${key}#today:${targetYmd || ''}`,
+      contentHash || ''
+    );
+}
+
 function getPostById(id) {
   return getDb().prepare('SELECT * FROM posts WHERE id = ?').get(id);
 }
@@ -1316,6 +1335,7 @@ module.exports = {
   getPostByExternalKey,
   getPostByContentHash,
   getTodayPostByKeyOrHash,
+  getPostByKeyOrHashOnDate,
   getLocalDayBoundsIso,
   buildContentHash,
   buildSearchText,

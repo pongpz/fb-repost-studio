@@ -736,6 +736,24 @@ async function runTests() {
   );
   assert.strictEqual(cleanedMd, 'BÁN ĐẤT\n• Diện tích: 100m2\n#phuochai');
 
+  const dSrc = db.createSource({ name: 'SrcDate', url: 'https://facebook.com/p' });
+  const dHash = db.buildContentHash('Bán đất Phước Hải 100m2');
+  db.createPost({
+    source_id: dSrc.id,
+    external_key: 'post_key_1',
+    original_text: 'Bán đất Phước Hải 100m2',
+    edited_text: 'Bán đất Phước Hải 100m2',
+    post_date: '2026-12-12',
+  });
+  assert.strictEqual(
+    Boolean(db.getPostByKeyOrHashOnDate('post_key_1', dHash, '2026-12-27')),
+    false
+  );
+  assert.strictEqual(
+    Boolean(db.getPostByKeyOrHashOnDate('post_key_1', dHash, '2026-12-12')),
+    true
+  );
+
   db.closeDb();
   fs.rmSync(tmpPortDb, { force: true });
   console.log('   OK: Portable path normalization passed.');

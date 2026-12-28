@@ -600,7 +600,9 @@ window.scanSource = async (id) => {
   try {
     toast('Đang quét bài viết từ nguồn...');
     const r = await api(`/api/sources/${id}/scan`, { method: 'POST' });
-    toast(`Quét xong: lưu mới ${r.inserted} bài.`);
+    toast(
+      `Quét xong: lấy ${r.inserted || 0} bài (${r.savedToVault || 0} bài mới vào Kho, bỏ qua trùng ${r.skipped || 0}).`
+    );
     await loadPosts(true);
   } catch (e) {
     toast(e.message);
