@@ -71,6 +71,11 @@ async function launchContextForAccount(account, { headless = false } = {}) {
       channel: 'chrome',
     });
   } catch (chromeErr) {
+    if (/Opening in existing browser session|already in use|ProcessSingleton/i.test(chromeErr.message || '')) {
+      throw new Error(
+        `Cửa sổ Chrome của tài khoản "${account.name}" đang mở sẵn bên ngoài. Hãy đóng cửa sổ Chrome đó rồi thử lại!`
+      );
+    }
     db.addLog(
       'warn',
       'browser',

@@ -936,6 +936,10 @@ async function runTests() {
     needs_variant: 1,
   });
   assert.strictEqual(
+    db.normalizeFbPageUrl('http://facebook.com/bds.phuoc.hai.brvt/'),
+    'https://www.facebook.com/bds.phuoc.hai.brvt'
+  );
+  assert.strictEqual(
     db.getVideoVariantForAccount(scan1.items[0].id, vidAcc.id, 'https://www.facebook.com/page2').id,
     page2Copy.id
   );
@@ -943,6 +947,20 @@ async function runTests() {
     db.getVideoVariantForAccount(scan1.items[0].id, vidAcc.id, 'https://www.facebook.com/page3').id,
     page3Copy.id
   );
+  let dupSpreadCaught = false;
+  try {
+    db.createVideoItem({
+      account_id: vidAcc.id,
+      title: 'Page 2 dup',
+      caption: rwCap,
+      file_path: realMp4,
+      source_video_id: scan1.items[0].id,
+      target_page_url: 'https://www.facebook.com/page2',
+    });
+  } catch {
+    dupSpreadCaught = true;
+  }
+  assert.strictEqual(dupSpreadCaught, true, 'Duplicate spread row should be rejected by unique index');
 
   let vidBrowser;
   try {
@@ -985,10 +1003,29 @@ async function runTests() {
     await vPage.setContent(`
       <html><body>
         <input type="file" accept="video/*" />
-        <div role="textbox" contenteditable="true" style="width:300px;height:80px;border:1px solid #ccc;"></div>
-        <div role="button">Chỉnh sửa ảnh bìa</div>
-        <input type="file" accept="image/*" id="fb-thumb-up" />
-        <div role="button" aria-label="Đăng">Đăng</div>
+        <div id="wiz-step1">
+          <div role="button" aria-label="Tiếp" aria-disabled="true" id="btn-next-1">Tiếp</div>
+        </div>
+        <div id="wiz-step2" style="display:none;">
+          <div role="button" aria-label="Tiếp" id="btn-next-2">Tiếp</div>
+        </div>
+        <div id="wiz-step3" style="display:none;">
+          <div role="textbox" contenteditable="true" style="width:300px;height:80px;border:1px solid #ccc;"></div>
+          <div role="button">Chỉnh sửa ảnh bìa</div>
+          <input type="file" accept="image/*" id="fb-thumb-up" />
+          <div role="button" aria-label="Đăng thước phim">Đăng thước phim</div>
+        </div>
+        <script>
+          setTimeout(() => document.getElementById('btn-next-1').removeAttribute('aria-disabled'), 400);
+          document.getElementById('btn-next-1').addEventListener('click', () => {
+            document.getElementById('wiz-step1').style.display = 'none';
+            document.getElementById('wiz-step2').style.display = 'block';
+          });
+          document.getElementById('btn-next-2').addEventListener('click', () => {
+            document.getElementById('wiz-step2').style.display = 'none';
+            document.getElementById('wiz-step3').style.display = 'block';
+          });
+        </script>
       </body></html>
     `);
     const fbDry = await videoPoster.publishToFacebookReels(vPage, {

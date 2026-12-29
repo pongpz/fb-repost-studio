@@ -2673,9 +2673,94 @@ async function loadVideos() {
     const useFfEl = document.getElementById('video-spread-use-ffmpeg');
     if (useFfEl) useFfEl.checked = cfg.spread_use_ffmpeg !== false;
 
-    renderVideosList(data.items || []);
+    window._cachedVideoItems = data.items || [];
+    updateVideoChannelFilterOptions(window._cachedVideoItems);
+    renderVideosView();
   } catch (err) {
     toast(err.message);
+  }
+}
+
+let activeVideoSubtab = 'list';
+function switchVideoSubtab(subtab) {
+  activeVideoSubtab = subtab || 'list';
+  document.querySelectorAll('#video-subtabs .pill-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.videoSubtab === activeVideoSubtab);
+  });
+  document.getElementById('video-panel-list')?.classList.toggle('hidden', activeVideoSubtab !== 'list');
+  document.getElementById('video-panel-calendar')?.classList.toggle('hidden', activeVideoSubtab !== 'calendar');
+  document.getElementById('video-panel-settings')?.classList.toggle('hidden', activeVideoSubtab !== 'settings');
+  if (activeVideoSubtab !== 'settings') {
+    renderVideosView();
+  }
+}
+
+document.querySelectorAll('#video-subtabs .pill-btn').forEach((btn) => {
+  btn.addEventListener('click', () => switchVideoSubtab(btn.dataset.videoSubtab));
+});
+
+function getPageSlug(url) {
+  const s = String(url || '').replace(/\/+$/, '');
+  return s.split('/').pop() || s;
+}
+
+function formatShortDateTime(iso) {
+  if (!iso) return 'Chưa hẹn';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Chưa hẹn';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatLocalDayKey(iso) {
+  if (!iso) return 'Chưa hẹn giờ';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Chưa hẹn giờ';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function updateVideoChannelFilterOptions(items) {
+  const sel = document.getElementById('video-channel-filter');
+  if (!sel) return;
+  const cur = sel.value || 'all';
+  const slugs = new Set();
+  for (const v of items) {
+    for (const u of v.fb_page_urls || []) {
+      slugs.add(u);
+    }
+  }
+  const opts = [
+    '<option value="all">Tất cả kênh</option>',
+    '<option value="primary">Chỉ Video gốc (Ngày 1)</option>',
+    ...Array.from(slugs).map((u) => `<option value="page:${esc(u)}">📄 ${esc(getPageSlug(u))}</option>`),
+  ];
+  sel.innerHTML = opts.join('');
+  if (Array.from(sel.options).some((o) => o.value === cur)) {
+    sel.value = cur;
+  }
+}
+
+document.getElementById('video-channel-filter')?.addEventListener('change', () => renderVideosView());
+
+function getFilteredVideoItems() {
+  const items = window._cachedVideoItems || [];
+  const ch = document.getElementById('video-channel-filter')?.value || 'all';
+  if (ch === 'all') return items;
+  if (ch === 'primary') return items.filter((v) => !v.source_video_id);
+  if (ch.startsWith('page:')) {
+    const target = ch.slice(5);
+    return items.filter((v) => (v.fb_page_urls || []).includes(target));
+  }
+  return items;
+}
+
+function renderVideosView() {
+  const filtered = getFilteredVideoItems();
+  if (activeVideoSubtab === 'calendar') {
+    renderVideosCalendar(filtered);
+  } else {
+    renderVideosList(filtered);
   }
 }
 
@@ -2699,78 +2784,230 @@ window.addVideoSpreadPageUrl = (url) => {
   }
 };
 
+function buildScheduleRowBadges(v) {
+  const parts = [];
+  if (!v.source_video_id) {
+    parts.push('<span class="pill badge-blue">Ngày 1 · Gốc</span>');
+  } else {
+    parts.push('<span class="pill badge-muted">↳ Lịch rải</span>');
+  }
+  if (v.post_tiktok) parts.push(videoTargetPill('TT', v.tiktok_status));
+  if (v.post_fb_profile) parts.push(videoTargetPill('FB', v.fb_profile_status));
+  if (v.post_youtube) parts.push(videoTargetPill('YT', v.youtube_status));
+  for (const u of v.fb_page_urls || []) {
+    const st = (v.fb_pages_status || {})[u] || 'pending';
+    parts.push(videoTargetPill(`📄 ${getPageSlug(u).slice(0, 22)}`, st));
+  }
+  if (v.is_variant) {
+    parts.push('<span class="pill badge-success">🎞️ Đã đổi hash</span>');
+  } else if (v.needs_variant) {
+    parts.push('<span class="pill badge-muted">🎞️ Tự đổi hash</span>');
+  }
+  return parts.join(' ');
+}
+
 function renderVideosList(items) {
   const listEl = document.getElementById('videos-list');
   if (!listEl) return;
   if (items.length === 0) {
-    listEl.innerHTML = `<div class="card muted" style="text-align:center; padding:24px;">Chưa có video nào trong mục này. Nhập đường dẫn thư mục rồi bấm <strong>📂 Nạp thư mục Video</strong>.</div>`;
+    listEl.innerHTML = `<div class="card muted" style="text-align:center; padding:24px;">Chưa có video nào trong mục này. Bấm tab <strong>⚙️ Cài đặt &amp; Rải kênh</strong> rồi bấm <strong>📂 Nạp thư mục Video</strong>.</div>`;
     return;
   }
-  listEl.innerHTML = items
-    .map((v) => {
-      const pageCount = (v.fb_page_urls || []).length;
-      const pagesDone = Object.values(v.fb_pages_status || {}).filter((s) => s === 'success').length;
-      const pageSlugs = (v.fb_page_urls || [])
-        .map((u) => {
-          const slug = String(u || '').replace(/\/+$/, '').split('/').pop() || u;
-          return `<span class="pill badge-blue">📄 ${esc(slug.slice(0, 28))}</span>`;
-        })
-        .join(' ');
-      const pagesPill = pageCount > 0 ? `<span class="pill badge-blue">Page: ${pagesDone}/${pageCount}</span> ${pageSlugs}` : '';
-      return `
+
+  const groupsMap = new Map();
+  for (const v of items) {
+    const masterId = v.source_video_id || v.id;
+    if (!groupsMap.has(masterId)) {
+      groupsMap.set(masterId, { master: null, rows: [] });
+    }
+    const g = groupsMap.get(masterId);
+    if (!v.source_video_id) g.master = v;
+    g.rows.push(v);
+  }
+
+  const html = [];
+  for (const [masterId, g] of groupsMap.entries()) {
+    const rep = g.master || g.rows[0];
+    g.rows.sort((a, b) => String(a.scheduled_at || '').localeCompare(String(b.scheduled_at || '')));
+    const firstCaption = String(rep.caption || '').split(/\r?\n/).find((l) => l.trim()) || rep.file_name;
+
+    const rowsHtml = g.rows
+      .map((r) => {
+        const errHtml = r.error_message
+          ? `<div class="muted" style="color:#dc2626; font-size:11px; margin-top:3px; max-width:560px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(r.error_message)}">⚠️ ${esc(r.error_message)}</div>`
+          : '';
+        return `
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; border-radius:8px; background:#f8fafc; border:1px solid #e2e8f0; flex-wrap:wrap;">
+          <div style="flex:1; min-width:240px;">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <strong style="font-size:12px; color:#0f172a; min-width:86px;">🕒 ${esc(formatShortDateTime(r.scheduled_at))}</strong>
+              ${statusBadge(r.status)}
+              ${buildScheduleRowBadges(r)}
+            </div>
+            ${errHtml}
+          </div>
+          <div class="btn-row" style="gap:4px; flex-shrink:0;">
+            <button type="button" class="btn btn-sm btn-secondary" onclick="runVideoItem(${r.id}, true)" title="Điền thử (không bấm Đăng)">🧪</button>
+            <button type="button" class="btn btn-sm btn-primary" onclick="runVideoItem(${r.id}, false)" title="Đăng ngay">🚀</button>
+            <button type="button" class="btn btn-sm btn-secondary" onclick="openEditVideoModal(${r.id})" title="Sửa caption / giờ hẹn / đổi hash">✏️</button>
+            <button type="button" class="btn btn-sm btn-danger" onclick="deleteVideoItem(${r.id})" title="Xóa lịch này">🗑️</button>
+          </div>
+        </div>`;
+      })
+      .join('');
+
+    html.push(`
       <div class="card" style="padding:14px;">
         <div style="display:flex; gap:14px; align-items:flex-start; flex-wrap:wrap;">
-          <div style="display:flex; flex-direction:column; gap:6px; width:110px; flex-shrink:0;">
-            <video src="/api/videos/${v.id}/stream" controls preload="metadata" style="width:110px; height:160px; border-radius:10px; background:#0f172a; object-fit:cover;"></video>
+          <div style="display:flex; flex-direction:column; gap:6px; width:98px; flex-shrink:0;">
             ${
-              v.has_thumbnail
-                ? `<img src="/api/videos/${v.id}/thumbnail?t=${encodeURIComponent(v.updated_at || '')}" onclick="openImageLightbox('/api/videos/${v.id}/thumbnail?t=${encodeURIComponent(v.updated_at || '')}')" style="width:110px; height:80px; object-fit:cover; border-radius:8px; cursor:pointer; border:1px solid #cbd5e1;" title="Ảnh bìa (Thumbnail)" />`
-                : `<div class="muted" style="font-size:11px; text-align:center; padding:6px 4px; border:1px dashed #cbd5e1; border-radius:8px;">Chưa có ảnh bìa</div>`
+              rep.has_thumbnail
+                ? `<img src="/api/videos/${rep.id}/thumbnail?t=${encodeURIComponent(rep.updated_at || '')}" onclick="openImageLightbox('/api/videos/${rep.id}/thumbnail?t=${encodeURIComponent(rep.updated_at || '')}')" style="width:98px; height:130px; object-fit:cover; border-radius:8px; cursor:pointer; border:1px solid #cbd5e1;" title="Bấm xem ảnh bìa" />`
+                : `<video src="/api/videos/${rep.id}/stream" preload="metadata" style="width:98px; height:130px; border-radius:8px; background:#0f172a; object-fit:cover; cursor:pointer;" onclick="openEditVideoModal(${rep.id})" title="Bấm để xem & sửa video"></video>`
             }
-            <input type="file" id="vid-thumb-input-${v.id}" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="uploadVideoThumbnail(${v.id}, this)" />
-            <button type="button" class="btn btn-sm btn-secondary" style="width:100%; font-size:11px;" onclick="document.getElementById('vid-thumb-input-${v.id}').click()">🖼️ Chọn ảnh bìa</button>
-            ${v.has_thumbnail ? `<button type="button" class="btn btn-sm btn-ghost" style="width:100%; font-size:11px; color:#dc2626;" onclick="deleteVideoThumbnail(${v.id})">✕ Xóa ảnh</button>` : ''}
+            <input type="file" id="vid-thumb-input-${rep.id}" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="uploadVideoThumbnail(${rep.id}, this)" />
+            <button type="button" class="btn btn-sm btn-secondary" style="width:100%; font-size:11px; padding:4px 6px;" onclick="document.getElementById('vid-thumb-input-${rep.id}').click()">🖼️ Ảnh bìa</button>
+            ${rep.has_thumbnail ? `<button type="button" class="btn btn-sm btn-ghost" style="width:100%; font-size:11px; color:#dc2626; padding:2px;" onclick="deleteVideoThumbnail(${rep.id})">✕ Xóa ảnh</button>` : ''}
           </div>
-          <div style="flex:1; min-width:260px;">
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-              <strong>Video #${v.id} · ${esc(v.file_name)}</strong>
-              ${statusBadge(v.status)}
-              <span class="pill badge-muted">👤 ${esc(v.account_name || '')}</span>
-              ${v.post_tiktok ? videoTargetPill('TikTok', v.tiktok_status) : ''}
-              ${v.post_fb_profile ? videoTargetPill('FB Cá nhân', v.fb_profile_status) : ''}
-              ${v.post_youtube ? videoTargetPill('YouTube', v.youtube_status) : ''}
-              ${pagesPill}
-              ${v.source_video_id ? `<span class="pill badge-blue">↳ Rải từ #${v.source_video_id}</span>` : ''}
-              ${v.is_variant ? '<span class="pill badge-success">🎞️ Đã đổi hash</span>' : v.needs_variant ? '<span class="pill badge-muted">🎞️ Tự đổi hash khi đăng</span>' : ''}
-            </div>
-            ${v.error_message ? `<div class="muted" style="color:#dc2626; font-size:12px; margin-bottom:6px;">⚠️ ${esc(v.error_message)}</div>` : ''}
-            <div class="form-row" style="margin-bottom:8px;">
-              <div class="form-group" style="max-width:240px;">
-                <label style="font-size:12px;">Giờ hẹn đăng</label>
-                <input type="datetime-local" class="input" id="vid-sched-${v.id}" value="${esc(toLocalDatetimeInput(v.scheduled_at))}" />
+          <div style="flex:1; min-width:280px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+              <div>
+                <strong style="font-size:14px;">🎬 ${esc(rep.file_name)}</strong>
+                <span class="pill badge-muted" style="margin-left:6px;">#${masterId} · ${g.rows.length} lượt đăng</span>
               </div>
-              <div class="form-group" style="display:flex; align-items:flex-end; gap:12px;">
-                <label class="switch-label"><input type="checkbox" id="vid-tt-${v.id}" ${v.post_tiktok ? 'checked' : ''} /><span>TikTok</span></label>
-                <label class="switch-label"><input type="checkbox" id="vid-fb-${v.id}" ${v.post_fb_profile ? 'checked' : ''} /><span>FB Reels</span></label>
-                <label class="switch-label"><input type="checkbox" id="vid-yt-${v.id}" ${v.post_youtube ? 'checked' : ''} /><span>YouTube</span></label>
-              </div>
+              <span class="pill badge-muted">👤 ${esc(rep.account_name || '')}</span>
             </div>
-            <textarea class="textarea" id="vid-cap-${v.id}" rows="3" style="margin-bottom:8px;">${esc(v.caption || '')}</textarea>
-            <div class="btn-row">
-              <button type="button" class="btn btn-sm btn-secondary" onclick="saveVideoItem(${v.id})">💾 Lưu</button>
-              <button type="button" class="btn btn-sm btn-secondary" onclick="runVideoItem(${v.id}, true)">🧪 Điền thử</button>
-              <button type="button" class="btn btn-sm btn-primary" onclick="runVideoItem(${v.id}, false)">🚀 Đăng ngay</button>
-              <button type="button" class="btn btn-sm btn-secondary" onclick="makeVideoVariant(${v.id})">🎞️ Đổi hash ngay</button>
-              <button type="button" class="btn btn-sm btn-secondary" onclick="rewriteVideoCaptionItem(${v.id})">✨ Đổi caption</button>
-              ${v.status !== 'queued' ? `<button type="button" class="btn btn-sm btn-secondary" onclick="retryVideoItem(${v.id})">🔄 Đưa lại vào lịch</button>` : ''}
-              <button type="button" class="btn btn-sm btn-danger" onclick="deleteVideoItem(${v.id})">🗑️ Xóa</button>
+            <div class="muted" style="font-size:12px; margin-bottom:8px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;">${esc(firstCaption)}</div>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              ${rowsHtml}
             </div>
           </div>
         </div>
-      </div>`;
-    })
-    .join('');
+      </div>`);
+  }
+  listEl.innerHTML = html.join('');
 }
+
+function renderVideosCalendar(items) {
+  const calEl = document.getElementById('videos-calendar');
+  if (!calEl) return;
+  if (items.length === 0) {
+    calEl.innerHTML = `<div class="card muted" style="text-align:center; padding:24px;">Chưa có lịch đăng nào.</div>`;
+    return;
+  }
+  const sorted = [...items].sort((a, b) => String(a.scheduled_at || '').localeCompare(String(b.scheduled_at || '')));
+  const byDay = new Map();
+  for (const v of sorted) {
+    const k = formatLocalDayKey(v.scheduled_at);
+    if (!byDay.has(k)) byDay.set(k, []);
+    byDay.get(k).push(v);
+  }
+  const cards = [];
+  for (const [dayKey, list] of byDay.entries()) {
+    let dayLabel = dayKey;
+    if (dayKey !== 'Chưa hẹn giờ') {
+      const d = new Date(`${dayKey}T12:00:00`);
+      dayLabel = d.toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+    }
+    const rowsHtml = list
+      .map(
+        (r) => `
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; border-radius:8px; background:#f8fafc; border:1px solid #e2e8f0; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <strong style="font-size:12px;">${esc(formatShortDateTime(r.scheduled_at).split(' ')[1] || '--:--')}</strong>
+          <span style="font-size:13px; font-weight:600;">${esc(r.file_name)}</span>
+          ${statusBadge(r.status)}
+          ${buildScheduleRowBadges(r)}
+        </div>
+        <div class="btn-row" style="gap:4px;">
+          <button type="button" class="btn btn-sm btn-primary" onclick="runVideoItem(${r.id}, false)">🚀</button>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="openEditVideoModal(${r.id})">✏️</button>
+          <button type="button" class="btn btn-sm btn-danger" onclick="deleteVideoItem(${r.id})">🗑️</button>
+        </div>
+      </div>`
+      )
+      .join('');
+    cards.push(`
+      <div class="card" style="padding:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <strong style="font-size:14px;">📅 ${esc(dayLabel)}</strong>
+          <span class="pill badge-blue">${list.length} lượt đăng</span>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:6px;">${rowsHtml}</div>
+      </div>`);
+  }
+  calEl.innerHTML = cards.join('');
+}
+
+window.openEditVideoModal = (id) => {
+  const v = (window._cachedVideoItems || []).find((x) => x.id === Number(id));
+  if (!v) return;
+  openModal(
+    `Chỉnh sửa Video #${v.id} · ${v.file_name}`,
+    `
+    <div style="display:flex; gap:14px; flex-wrap:wrap; margin-bottom:12px;">
+      <video src="/api/videos/${v.id}/stream" controls preload="metadata" style="width:140px; height:210px; border-radius:10px; background:#0f172a; object-fit:cover;"></video>
+      <div style="flex:1; min-width:240px;">
+        <div class="form-group">
+          <label>Giờ hẹn đăng</label>
+          <input type="datetime-local" class="input" id="modal-vid-sched" value="${esc(toLocalDatetimeInput(v.scheduled_at))}" />
+        </div>
+        <div class="form-group">
+          <label>Nơi đăng</label>
+          <div class="btn-row" style="gap:12px;">
+            <label class="switch-label"><input type="checkbox" id="modal-vid-tt" ${v.post_tiktok ? 'checked' : ''} /><span>TikTok</span></label>
+            <label class="switch-label"><input type="checkbox" id="modal-vid-fb" ${v.post_fb_profile ? 'checked' : ''} /><span>FB Cá nhân</span></label>
+            <label class="switch-label"><input type="checkbox" id="modal-vid-yt" ${v.post_youtube ? 'checked' : ''} /><span>YouTube</span></label>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Fanpage Facebook (mỗi dòng 1 link)</label>
+          <textarea class="textarea" id="modal-vid-pages" rows="2">${esc((v.fb_page_urls || []).join('\n'))}</textarea>
+        </div>
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Caption / Mô tả</label>
+      <textarea class="textarea" id="modal-vid-cap" rows="4">${esc(v.caption || '')}</textarea>
+    </div>
+    <div class="btn-row" style="justify-content:space-between; flex-wrap:wrap;">
+      <div class="btn-row">
+        <button type="button" class="btn btn-sm btn-secondary" onclick="makeVideoVariant(${v.id})">🎞️ Đổi hash FFmpeg</button>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="rewriteVideoCaptionItem(${v.id})">✨ Đổi caption</button>
+        ${v.status !== 'queued' ? `<button type="button" class="btn btn-sm btn-secondary" onclick="retryVideoItem(${v.id}); closeModal();">🔄 Đưa lại vào lịch</button>` : ''}
+      </div>
+      <button type="button" class="btn btn-primary" onclick="saveVideoModal(${v.id})">💾 Lưu thay đổi</button>
+    </div>
+    `
+  );
+};
+
+window.saveVideoModal = async (id) => {
+  try {
+    const dtVal = document.getElementById('modal-vid-sched')?.value;
+    const scheduledAt = dtVal ? new Date(dtVal).toISOString() : '';
+    const pageUrls = String(document.getElementById('modal-vid-pages')?.value || '')
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    await api(`/api/videos/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        caption: document.getElementById('modal-vid-cap')?.value || '',
+        scheduled_at: scheduledAt,
+        post_tiktok: Boolean(document.getElementById('modal-vid-tt')?.checked),
+        post_fb_profile: Boolean(document.getElementById('modal-vid-fb')?.checked),
+        post_youtube: Boolean(document.getElementById('modal-vid-yt')?.checked),
+        fb_page_urls: pageUrls,
+      }),
+    });
+    closeModal();
+    toast(`Đã lưu Video #${id}.`);
+    loadVideos();
+  } catch (err) {
+    toast(err.message);
+  }
+};
 
 window.saveVideoItem = async (id) => {
   try {
@@ -2902,7 +3139,21 @@ document.getElementById('btn-video-split-pages')?.addEventListener('click', () =
   toast(`Đã giữ Page 1 ở trên và chuyển ${lines.length - 1} Page xuống mục Rải lệch ngày.`);
 });
 
+document.getElementById('btn-video-clear-spread')?.addEventListener('click', async () => {
+  if (!confirm('Xóa toàn bộ các lịch rải phụ (chỉ giữ lại các video gốc)?')) return;
+  try {
+    const res = await api('/api/videos/clear-spread', { method: 'POST' });
+    toast(`Đã xóa ${res.deleted} lịch rải phụ.`);
+    loadVideos();
+    refreshStatus();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
 document.getElementById('btn-video-spread')?.addEventListener('click', async () => {
+  const btn = document.getElementById('btn-video-spread');
+  if (btn && btn.disabled) return;
   try {
     const targetIds = Array.from(document.querySelectorAll('.video-spread-acc-cb:checked')).map((el) =>
       Number(el.value)
@@ -2914,6 +3165,10 @@ document.getElementById('btn-video-spread')?.addEventListener('click', async () 
     if (targetIds.length === 0 && targetPageUrls.length === 0) {
       toast('Vui lòng nhập ít nhất 1 link Fanpage phụ hoặc chọn 1 tài khoản Chrome phụ.');
       return;
+    }
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳ Đang rải lịch...';
     }
     const gapDays = Number(document.getElementById('video-spread-gap-days')?.value) || 3;
     const captionMode = document.getElementById('video-spread-caption-mode')?.value || 'auto';
@@ -2931,8 +3186,14 @@ document.getElementById('btn-video-spread')?.addEventListener('click', async () 
     toast(`Đã rải ${res.createdCount} lịch đăng lệch ${res.gapDays} ngày (bỏ qua ${res.skippedCount} trùng).`);
     loadVideos();
     refreshStatus();
+    switchVideoSubtab('list');
   } catch (err) {
     toast(err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🔀 Rải lịch lệch ngày (Page / Nick phụ)';
+    }
   }
 });
 

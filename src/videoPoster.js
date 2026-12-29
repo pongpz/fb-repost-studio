@@ -471,33 +471,52 @@ async function publishToFacebookReels(
 
   const nextSelector =
     'div[role="button"][aria-label="Tiếp"], div[role="button"][aria-label="Next"], div[role="button"]:text-is("Tiếp"), div[role="button"]:text-is("Next")';
-  const captionSelector = 'div[role="textbox"][contenteditable="true"], textarea';
+  const publishSelector = [
+    'div[role="button"][aria-label="Đăng"]',
+    'div[role="button"][aria-label="Publish"]',
+    'div[role="button"][aria-label="Post"]',
+    'div[role="button"][aria-label="Chia sẻ"]',
+    'div[role="button"][aria-label="Share"]',
+    'div[role="button"][aria-label="Đăng thước phim"]',
+    'div[role="button"][aria-label="Đăng lên thước phim"]',
+    'div[role="button"][aria-label="Chia sẻ lên thước phim"]',
+    'div[role="button"][aria-label="Share to Reels"]',
+    'div[role="button"]:text-is("Đăng")',
+    'div[role="button"]:text-is("Publish")',
+    'div[role="button"]:text-is("Post")',
+    'div[role="button"]:text-is("Đăng thước phim")',
+    'div[role="button"]:text-is("Chia sẻ lên thước phim")',
+    'div[role="button"]:text-is("Share to Reels")',
+  ].join(', ');
+  const captionSelector =
+    'div[role="textbox"][contenteditable="true"]:not([aria-label*="Nhắn tin"]):not([aria-label*="Message"]), textarea';
 
-  const waitStart = Date.now();
-  while (Date.now() - waitStart < 60000) {
+  const wizardStart = Date.now();
+  let nextClicks = 0;
+  while (Date.now() - wizardStart < 90000 && nextClicks < 4) {
     if (isCancelled && isCancelled()) {
       return { ok: false, status: 'cancelled', message: 'Đã hủy tác vụ.' };
     }
-    const nextVisible = await page.locator(nextSelector).first().isVisible().catch(() => false);
-    const capVisible = await page.locator(captionSelector).first().isVisible().catch(() => false);
-    if (nextVisible || capVisible) break;
-    await new Promise((r) => setTimeout(r, 1000));
-  }
+    const pubVisible = await page.locator(publishSelector).locator('visible=true').last().isVisible().catch(() => false);
+    if (pubVisible) break;
 
-  for (let step = 0; step < 3; step++) {
-    const capVisible = await page.locator(captionSelector).first().isVisible().catch(() => false);
-    if (capVisible) break;
-    const nextBtn = page.locator(nextSelector).first();
-    if (!(await nextBtn.isVisible().catch(() => false))) break;
-    const disabled = await nextBtn
-      .evaluate((el) => el.getAttribute('aria-disabled') === 'true')
-      .catch(() => false);
-    if (disabled) {
-      await new Promise((r) => setTimeout(r, 1500));
+    const nextBtn = page.locator(nextSelector).locator('visible=true').first();
+    if (await nextBtn.isVisible().catch(() => false)) {
+      const disabled = await nextBtn
+        .evaluate((el) => el.getAttribute('aria-disabled') === 'true' || Boolean(el.disabled))
+        .catch(() => false);
+      if (disabled) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      await nextBtn.scrollIntoViewIfNeeded().catch(() => {});
+      await human.humanClick(page, nextBtn, { speed });
+      nextClicks++;
+      await human.randomDelay(1800, 2600);
       continue;
     }
-    await human.humanClick(page, nextBtn, { speed });
-    await human.randomDelay(1400, 2200);
+
+    await new Promise((r) => setTimeout(r, 1000));
   }
 
   const editor = page.locator(captionSelector).first();
@@ -518,17 +537,21 @@ async function publishToFacebookReels(
     return { ok: true, dryRun: true, message: 'Đã điền thử Facebook Reels (chưa bấm Đăng).' };
   }
 
-  const publishBtn = page
-    .locator(
-      'div[role="button"][aria-label="Đăng"], div[role="button"][aria-label="Publish"], div[role="button"][aria-label="Chia sẻ"], div[role="button"][aria-label="Share"], div[role="button"]:text-is("Đăng"), div[role="button"]:text-is("Publish")'
-    )
-    .first();
-  await publishBtn.waitFor({ state: 'visible', timeout: 20000 });
-  const isDisabled = await publishBtn.getAttribute('aria-disabled');
-  if (isDisabled === 'true') {
-    throw new Error('Nút Đăng Reels đang bị vô hiệu hóa (video chưa xử lý xong).');
+  const publishBtn = page.locator(publishSelector).last();
+  await publishBtn.waitFor({ state: 'visible', timeout: 25000 });
+  const pubWait = Date.now();
+  while (Date.now() - pubWait < 60000) {
+    if (isCancelled && isCancelled()) {
+      return { ok: false, status: 'cancelled', message: 'Đã hủy tác vụ.' };
+    }
+    const isDisabled = await publishBtn
+      .evaluate((el) => el.getAttribute('aria-disabled') === 'true' || Boolean(el.disabled))
+      .catch(() => false);
+    if (!isDisabled) break;
+    await new Promise((r) => setTimeout(r, 1500));
   }
 
+  await publishBtn.scrollIntoViewIfNeeded().catch(() => {});
   await human.randomDelay(900, 1600);
   await human.humanClick(page, publishBtn, { speed });
   await page

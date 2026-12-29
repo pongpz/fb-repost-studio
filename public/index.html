@@ -268,6 +268,13 @@
 
         <div id="video-live-status" class="banner hidden"></div>
 
+        <div class="btn-row" id="video-subtabs" style="margin-bottom:14px; gap:8px;">
+          <button class="pill pill-btn active" data-video-subtab="list" type="button">📦 Theo từng Video</button>
+          <button class="pill pill-btn" data-video-subtab="calendar" type="button">📅 Lịch theo ngày (Timeline)</button>
+          <button class="pill pill-btn" data-video-subtab="settings" type="button">⚙️ Cài đặt &amp; Rải kênh</button>
+        </div>
+
+        <div id="video-panel-settings" class="hidden">
         <div class="card" style="margin-bottom:16px;">
           <div class="card-header">
             <h2>Cấu hình lịch đăng Video</h2>
@@ -330,7 +337,10 @@
               <h2>🔀 Rải lịch lệch ngày cho nhiều Fanpage &amp; Tài khoản phụ</h2>
               <span id="video-ffmpeg-status" class="pill badge-muted">⏳ Kiểm tra FFmpeg...</span>
             </div>
-            <button class="btn btn-primary" id="btn-video-spread" type="button">🔀 Rải lịch lệch ngày (Page / Nick phụ)</button>
+            <div class="btn-row">
+              <button class="btn btn-sm btn-danger" id="btn-video-clear-spread" type="button">🧹 Xóa lịch rải phụ</button>
+              <button class="btn btn-primary" id="btn-video-spread" type="button">🔀 Rải lịch lệch ngày (Page / Nick phụ)</button>
+            </div>
           </div>
           <div class="form-group">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
@@ -363,18 +373,31 @@
             </div>
           </div>
         </div>
+        </div>
 
+        <div id="video-panel-calendar" class="hidden">
+          <div id="videos-calendar" class="posts-grid"></div>
+        </div>
+
+        <div id="video-panel-list">
         <div class="card">
-          <div class="card-header">
+          <div class="card-header" style="flex-wrap:wrap; gap:10px;">
             <h2>Danh sách Video theo lịch</h2>
-            <div class="btn-row" id="video-filter-pills">
-              <button class="pill pill-btn active" data-video-status="queued" type="button">⏳ Chờ đăng</button>
-              <button class="pill pill-btn" data-video-status="posted" type="button">✅ Đã đăng</button>
-              <button class="pill pill-btn" data-video-status="failed_all" type="button">❌ Lỗi / Xác minh</button>
-              <button class="pill pill-btn" data-video-status="all" type="button">Tất cả</button>
+            <div class="btn-row" style="flex-wrap:wrap; gap:8px;">
+              <select class="select" id="video-channel-filter" style="width:auto; min-width:170px; padding:6px 10px; font-size:13px;">
+                <option value="all">Tất cả kênh</option>
+                <option value="primary">Chỉ Video gốc (Ngày 1)</option>
+              </select>
+              <div class="btn-row" id="video-filter-pills">
+                <button class="pill pill-btn active" data-video-status="queued" type="button">⏳ Chờ đăng</button>
+                <button class="pill pill-btn" data-video-status="posted" type="button">✅ Đã đăng</button>
+                <button class="pill pill-btn" data-video-status="failed_all" type="button">❌ Lỗi / Một phần</button>
+                <button class="pill pill-btn" data-video-status="all" type="button">Tất cả</button>
+              </div>
             </div>
           </div>
           <div id="videos-list" class="posts-grid"></div>
+        </div>
         </div>
       </section>
 

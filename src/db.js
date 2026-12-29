@@ -291,6 +291,34 @@ function initDb(customDbPath = null) {
     // ignore
   }
 
+  // Deduplicate existing spread rows and enforce unique index on (source_video_id, account_id, target_page_url)
+  try {
+    const spreadRows = db
+      .prepare('SELECT id, source_video_id, account_id, target_page_url, fb_page_urls_json FROM video_items WHERE source_video_id IS NOT NULL ORDER BY id ASC')
+      .all();
+    const seenSpread = new Set();
+    const delDup = db.prepare('DELETE FROM video_items WHERE id = ?');
+    const updNorm = db.prepare('UPDATE video_items SET target_page_url = ?, fb_page_urls_json = ? WHERE id = ?');
+    for (const r of spreadRows) {
+      const normUrl = normalizeFbPageUrl(r.target_page_url);
+      if (normUrl !== r.target_page_url) {
+        const nextArr = normUrl ? [normUrl] : safeJsonParse(r.fb_page_urls_json || '[]', []);
+        updNorm.run(normUrl, JSON.stringify(nextArr), r.id);
+      }
+      const key = `${r.source_video_id}|${r.account_id}|${normUrl}`;
+      if (seenSpread.has(key)) {
+        delDup.run(r.id);
+      } else {
+        seenSpread.add(key);
+      }
+    }
+    db.exec(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_video_items_spread_uniq ON video_items(source_video_id, account_id, target_page_url) WHERE source_video_id IS NOT NULL'
+    );
+  } catch {
+    // ignore
+  }
+
   // Backfill content_hash and search_text for existing rows
   const needBackfill = db
     .prepare(
@@ -1442,13 +1470,39 @@ function getVideoItemByFilePath(accountId, filePath) {
   return hydrateVideoItem(row);
 }
 
+function normalizeFbPageUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s.startsWith('http') ? s : `https://${s}`);
+    u.protocol = 'https:';
+    if (u.hostname.toLowerCase() === 'facebook.com' || u.hostname.toLowerCase() === 'm.facebook.com') {
+      u.hostname = 'www.facebook.com';
+    } else {
+      u.hostname = u.hostname.toLowerCase();
+    }
+    const cleanedPath = u.pathname.replace(/\/+$/, '');
+    return `${u.protocol}//${u.hostname}${cleanedPath}${u.search}`;
+  } catch {
+    return s.replace(/^http:\/\//i, 'https://').replace(/\/+$/, '');
+  }
+}
+
 function getVideoVariantForAccount(sourceVideoId, accountId, targetPageUrl = '') {
+  const norm = normalizeFbPageUrl(targetPageUrl);
   const row = db
     .prepare(
       'SELECT * FROM video_items WHERE source_video_id = ? AND account_id = ? AND target_page_url = ? LIMIT 1'
     )
-    .get(Number(sourceVideoId), Number(accountId), String(targetPageUrl || ''));
+    .get(Number(sourceVideoId), Number(accountId), norm);
   return hydrateVideoItem(row);
+}
+
+function clearSpreadVideoItems(accountId = null) {
+  const info = accountId
+    ? db.prepare('DELETE FROM video_items WHERE source_video_id IS NOT NULL AND account_id = ?').run(Number(accountId))
+    : db.prepare('DELETE FROM video_items WHERE source_video_id IS NOT NULL').run();
+  return info.changes || 0;
 }
 
 function createVideoItem(data) {
@@ -1725,6 +1779,8 @@ module.exports = {
   getVideoItemById,
   getVideoItemByFilePath,
   getVideoVariantForAccount,
+  clearSpreadVideoItems,
+  normalizeFbPageUrl,
   createVideoItem,
   updateVideoItem,
   deleteVideoItem,
