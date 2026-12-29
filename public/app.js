@@ -2628,6 +2628,33 @@ async function loadVideos() {
     const tagsEl = document.getElementById('video-default-hashtags');
     if (tagsEl) tagsEl.value = cfg.default_hashtags || '';
 
+    const ffPill = document.getElementById('video-ffmpeg-status');
+    if (ffPill) {
+      ffPill.className = data.ffmpegAvailable ? 'pill badge-success' : 'pill badge-danger';
+      ffPill.textContent = data.ffmpegAvailable ? '✅ FFmpeg sẵn sàng' : '⚠️ Thiếu FFmpeg';
+    }
+    const spreadBox = document.getElementById('video-spread-accounts-box');
+    if (spreadBox) {
+      const selectedSpread = new Set((cfg.spread_account_ids || []).map(Number));
+      const primaryId = Number(cfg.account_id);
+      const others = (data.accounts || []).filter((a) => a.id !== primaryId);
+      spreadBox.innerHTML =
+        others.length > 0
+          ? others
+              .map(
+                (a) =>
+                  `<label class="switch-label"><input type="checkbox" class="video-spread-acc-cb" value="${a.id}" ${selectedSpread.has(a.id) ? 'checked' : ''} /><span>${esc(a.name)} (#${a.id})</span></label>`
+              )
+              .join('')
+          : '<span class="muted" style="font-size:12px;">Chưa có tài khoản phụ nào khác.</span>';
+    }
+    const gapEl = document.getElementById('video-spread-gap-days');
+    if (gapEl) gapEl.value = String(cfg.spread_gap_days || 3);
+    const capModeEl = document.getElementById('video-spread-caption-mode');
+    if (capModeEl) capModeEl.value = cfg.spread_caption_mode || 'auto';
+    const useFfEl = document.getElementById('video-spread-use-ffmpeg');
+    if (useFfEl) useFfEl.checked = cfg.spread_use_ffmpeg !== false;
+
     renderVideosList(data.items || []);
   } catch (err) {
     toast(err.message);
@@ -2679,6 +2706,8 @@ function renderVideosList(items) {
               ${v.post_fb_profile ? videoTargetPill('FB Cá nhân', v.fb_profile_status) : ''}
               ${v.post_youtube ? videoTargetPill('YouTube', v.youtube_status) : ''}
               ${pagesPill}
+              ${v.source_video_id ? `<span class="pill badge-blue">↳ Rải từ #${v.source_video_id}</span>` : ''}
+              ${v.is_variant ? '<span class="pill badge-success">🎞️ Đã đổi hash</span>' : v.needs_variant ? '<span class="pill badge-muted">🎞️ Tự đổi hash khi đăng</span>' : ''}
             </div>
             ${v.error_message ? `<div class="muted" style="color:#dc2626; font-size:12px; margin-bottom:6px;">⚠️ ${esc(v.error_message)}</div>` : ''}
             <div class="form-row" style="margin-bottom:8px;">
@@ -2697,6 +2726,8 @@ function renderVideosList(items) {
               <button type="button" class="btn btn-sm btn-secondary" onclick="saveVideoItem(${v.id})">💾 Lưu</button>
               <button type="button" class="btn btn-sm btn-secondary" onclick="runVideoItem(${v.id}, true)">🧪 Điền thử</button>
               <button type="button" class="btn btn-sm btn-primary" onclick="runVideoItem(${v.id}, false)">🚀 Đăng ngay</button>
+              <button type="button" class="btn btn-sm btn-secondary" onclick="makeVideoVariant(${v.id})">🎞️ Đổi hash ngay</button>
+              <button type="button" class="btn btn-sm btn-secondary" onclick="rewriteVideoCaptionItem(${v.id})">✨ Đổi caption</button>
               ${v.status !== 'queued' ? `<button type="button" class="btn btn-sm btn-secondary" onclick="retryVideoItem(${v.id})">🔄 Đưa lại vào lịch</button>` : ''}
               <button type="button" class="btn btn-sm btn-danger" onclick="deleteVideoItem(${v.id})">🗑️ Xóa</button>
             </div>
@@ -2795,6 +2826,60 @@ window.deleteVideoThumbnail = async (id) => {
     toast(err.message);
   }
 };
+
+window.makeVideoVariant = async (id) => {
+  try {
+    toast(`Đang tạo bản video khác mã hash cho Video #${id} bằng FFmpeg...`);
+    const res = await api(`/api/videos/${id}/make-variant`, { method: 'POST' });
+    toast(`Đã đổi hash Video #${id} (${res.originalMd5.slice(0, 8)} → ${res.variantMd5.slice(0, 8)}).`);
+    loadVideos();
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
+window.rewriteVideoCaptionItem = async (id) => {
+  try {
+    const mode = document.getElementById('video-spread-caption-mode')?.value || 'auto';
+    await api(`/api/videos/${id}/rewrite-caption`, {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    });
+    toast(`Đã viết lại caption mới cho Video #${id}.`);
+    loadVideos();
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
+document.getElementById('btn-video-spread')?.addEventListener('click', async () => {
+  try {
+    const targetIds = Array.from(document.querySelectorAll('.video-spread-acc-cb:checked')).map((el) =>
+      Number(el.value)
+    );
+    if (targetIds.length === 0) {
+      toast('Vui lòng tick ít nhất 1 tài khoản phụ để rải lịch.');
+      return;
+    }
+    const gapDays = Number(document.getElementById('video-spread-gap-days')?.value) || 3;
+    const captionMode = document.getElementById('video-spread-caption-mode')?.value || 'auto';
+    const useFfmpeg = Boolean(document.getElementById('video-spread-use-ffmpeg')?.checked);
+    const res = await api('/api/videos/spread-accounts', {
+      method: 'POST',
+      body: JSON.stringify({
+        target_account_ids: targetIds,
+        gap_days: gapDays,
+        caption_mode: captionMode,
+        use_ffmpeg: useFfmpeg,
+      }),
+    });
+    toast(`Đã rải ${res.createdCount} lịch đăng lệch ${res.gapDays} ngày (bỏ qua ${res.skippedCount} trùng).`);
+    loadVideos();
+    refreshStatus();
+  } catch (err) {
+    toast(err.message);
+  }
+});
 
 document.getElementById('video-schedule-enabled')?.addEventListener('change', async () => {
   try {

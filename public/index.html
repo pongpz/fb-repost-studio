@@ -324,6 +324,38 @@
           </div>
         </div>
 
+        <div class="card" style="margin-bottom:16px;">
+          <div class="card-header">
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <h2>🔀 Rải đa tài khoản lệch ngày + Khác mã hash (FFmpeg)</h2>
+              <span id="video-ffmpeg-status" class="pill badge-muted">⏳ Kiểm tra FFmpeg...</span>
+            </div>
+            <button class="btn btn-primary" id="btn-video-spread" type="button">🔀 Rải các video chờ sang tài khoản phụ</button>
+          </div>
+          <div class="form-group">
+            <label>Chọn các tài khoản phụ muốn rải (đăng FB Reels lệch ngày, tránh đánh trùng)</label>
+            <div id="video-spread-accounts-box" class="btn-row" style="gap:14px; margin-top:4px;"></div>
+          </div>
+          <div class="form-row">
+            <div class="form-group" style="max-width:190px;">
+              <label>Cách nhau (ngày / tài khoản)</label>
+              <input class="input" id="video-spread-gap-days" type="number" min="1" max="30" value="3" />
+            </div>
+            <div class="form-group" style="max-width:260px;">
+              <label>Kiểu đổi caption cho tài khoản phụ</label>
+              <select class="select" id="video-spread-caption-mode">
+                <option value="auto">Tự động (AI nếu có key, không thì Spintax)</option>
+                <option value="ai">Gemini AI viết lại caption mới</option>
+                <option value="spintax">Đổi mở đầu &amp; xáo hashtag</option>
+                <option value="keep">Giữ nguyên caption gốc</option>
+              </select>
+            </div>
+            <div class="form-group" style="display:flex; align-items:flex-end;">
+              <label class="switch-label"><input type="checkbox" id="video-spread-use-ffmpeg" checked /><span>🎞️ Tự tạo bản video khác mã hash bằng FFmpeg</span></label>
+            </div>
+          </div>
+        </div>
+
         <div class="card">
           <div class="card-header">
             <h2>Danh sách Video theo lịch</h2>

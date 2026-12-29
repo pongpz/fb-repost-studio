@@ -4,6 +4,7 @@ const browserManager = require('./browserManager');
 const human = require('./human');
 const rewriter = require('./rewriter');
 const notifier = require('./notifier');
+const videoVariant = require('./videoVariant');
 
 async function detectTikTokAuthState(page) {
   const url = page.url() || '';
@@ -771,6 +772,26 @@ async function executeVideoItem(
   const validThumb =
     item.thumbnail_path && fs.existsSync(item.thumbnail_path) ? item.thumbnail_path : '';
 
+  let activeFilePath = item.file_path;
+  if (item.needs_variant && !item.is_variant) {
+    if (onProgress) onProgress(`🎞️ Video #${item.id}: Đang tạo bản khác mã hash bằng FFmpeg...`);
+    const vRes = await videoVariant.createUniqueVideoVariant(item.file_path, {
+      variantTag: `v${item.id}_a${item.account_id}`,
+    });
+    activeFilePath = vRes.outputPath;
+    db.updateVideoItem(item.id, {
+      file_path: activeFilePath,
+      file_size: vRes.sizeBytes,
+      is_variant: 1,
+      needs_variant: 0,
+    });
+    db.addLog(
+      'info',
+      'video',
+      `🎞️ Đã tạo bản video khác mã hash cho Video #${item.id} (MD5: ${vRes.originalMd5.slice(0, 8)} → ${vRes.variantMd5.slice(0, 8)}).`
+    );
+  }
+
   return await browserManager.withAccountLock(account.id, async () => {
     let hitAuthPause = false;
     try {
@@ -789,7 +810,7 @@ async function executeVideoItem(
         if (onProgress) onProgress(`🎬 Video #${item.id}: Đang đăng FB Reels (Trang cá nhân)...`);
         try {
           const res = await publishToFacebookReels(page, {
-            filePath: item.file_path,
+            filePath: activeFilePath,
             caption: safeCaption,
             thumbnailPath: validThumb,
             isPage: false,
@@ -820,7 +841,7 @@ async function executeVideoItem(
           if (onProgress) onProgress(`🎬 Video #${item.id}: Đang đăng FB Reels (Fanpage)...`);
           try {
             const res = await publishToFacebookReels(page, {
-              filePath: item.file_path,
+              filePath: activeFilePath,
               caption: safeCaption,
               thumbnailPath: validThumb,
               targetUrl: pageUrl,
@@ -852,7 +873,7 @@ async function executeVideoItem(
         if (onProgress) onProgress(`🎬 Video #${item.id}: Đang đăng lên TikTok...`);
         try {
           const res = await publishToTikTok(page, {
-            filePath: item.file_path,
+            filePath: activeFilePath,
             caption: safeCaption,
             thumbnailPath: validThumb,
             speed,
@@ -880,7 +901,7 @@ async function executeVideoItem(
         if (onProgress) onProgress(`🎬 Video #${item.id}: Đang đăng lên YouTube Shorts...`);
         try {
           const res = await publishToYouTube(page, {
-            filePath: item.file_path,
+            filePath: activeFilePath,
             caption: safeCaption,
             title: item.title || '',
             thumbnailPath: validThumb,

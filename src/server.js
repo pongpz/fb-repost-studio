@@ -11,6 +11,7 @@ const importer = require('./importer');
 const imageFilter = require('./imageFilter');
 const videoImporter = require('./videoImporter');
 const videoPoster = require('./videoPoster');
+const videoVariant = require('./videoVariant');
 
 const PORT = Number(process.env.PORT) || 3456;
 const HOST = '127.0.0.1';
@@ -1137,7 +1138,12 @@ function createApp() {
         fb_page_urls: db.safeJsonParse(settings.video_schedule_post_fb_pages_json || '[]', []),
         folder: settings.video_schedule_folder || '',
         default_hashtags: settings.video_schedule_default_hashtags || '',
+        spread_account_ids: db.safeJsonParse(settings.video_spread_account_ids_json || '[]', []),
+        spread_gap_days: Number(settings.video_spread_gap_days) || 3,
+        spread_use_ffmpeg: settings.video_spread_use_ffmpeg !== '0',
+        spread_caption_mode: settings.video_spread_caption_mode || 'auto',
       },
+      ffmpegAvailable: Boolean(videoVariant.resolveFfmpegPath()),
       items,
       accounts,
       fbPages,
@@ -1162,6 +1168,18 @@ function createApp() {
         video_schedule_post_fb_pages_json: JSON.stringify(fbPageUrls),
         video_schedule_folder: String(b.folder || '').trim(),
         video_schedule_default_hashtags: String(b.default_hashtags || '').trim(),
+        ...(Array.isArray(b.spread_account_ids)
+          ? { video_spread_account_ids_json: JSON.stringify(b.spread_account_ids.map(Number).filter(Boolean)) }
+          : {}),
+        ...(b.spread_gap_days !== undefined
+          ? { video_spread_gap_days: String(Math.max(1, Math.min(30, Number(b.spread_gap_days) || 3))) }
+          : {}),
+        ...(b.spread_use_ffmpeg !== undefined
+          ? { video_spread_use_ffmpeg: b.spread_use_ffmpeg ? '1' : '0' }
+          : {}),
+        ...(b.spread_caption_mode !== undefined
+          ? { video_spread_caption_mode: String(b.spread_caption_mode || 'auto') }
+          : {}),
       });
       let recalculated = null;
       if (b.recalculate) {
@@ -1326,6 +1344,141 @@ function createApp() {
       const accountId = Number(req.body?.account_id || settings.video_schedule_account_id) || db.listAccounts()[0]?.id;
       const result = await videoPoster.openYouTubeLogin(accountId);
       res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/videos/spread-accounts', async (req, res) => {
+    try {
+      const settings = db.getAllSettings();
+      const b = req.body || {};
+      const targetIds = Array.isArray(b.target_account_ids)
+        ? b.target_account_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)
+        : [];
+      if (targetIds.length === 0) {
+        return res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 tài khoản phụ để rải lịch.' });
+      }
+      const gapDays = Math.max(1, Math.min(30, Number(b.gap_days) || 3));
+      const useFfmpeg = b.use_ffmpeg !== false;
+      const captionMode = String(b.caption_mode || 'auto');
+
+      db.setSettings({
+        video_spread_account_ids_json: JSON.stringify(targetIds),
+        video_spread_gap_days: String(gapDays),
+        video_spread_use_ffmpeg: useFfmpeg ? '1' : '0',
+        video_spread_caption_mode: captionMode,
+      });
+
+      const allQueued = db.listVideoItems({ status: 'queued', limit: 500 });
+      const sourceIdsFilter = Array.isArray(b.source_video_ids)
+        ? new Set(b.source_video_ids.map(Number))
+        : null;
+      const primaryVideos = allQueued.filter(
+        (v) => !v.source_video_id && (!sourceIdsFilter || sourceIdsFilter.has(v.id))
+      );
+      if (primaryVideos.length === 0) {
+        return res.status(400).json({ error: 'Không có video gốc nào đang Chờ đăng để rải.' });
+      }
+
+      let createdCount = 0;
+      let skippedCount = 0;
+
+      for (const srcVid of primaryVideos) {
+        const baseMs = srcVid.scheduled_at ? new Date(srcVid.scheduled_at).getTime() : Date.now();
+        const targets = targetIds.filter((id) => id !== srcVid.account_id);
+        let step = 0;
+        for (const accId of targets) {
+          step++;
+          if (db.getVideoVariantForAccount(srcVid.id, accId)) {
+            skippedCount++;
+            continue;
+          }
+          const jitterMs = (Math.floor(Math.random() * 31) - 15) * 60 * 1000;
+          const schedIso = new Date(baseMs + step * gapDays * 86400000 + jitterMs).toISOString();
+          const newCaption = await videoVariant.rewriteVideoCaption(srcVid.caption, {
+            mode: captionMode,
+            settings,
+          });
+          db.createVideoItem({
+            account_id: accId,
+            title: srcVid.title || '',
+            caption: newCaption,
+            file_path: srcVid.file_path,
+            file_name: srcVid.file_name,
+            file_size: srcVid.file_size,
+            thumbnail_path: srcVid.thumbnail_path || '',
+            source_video_id: srcVid.id,
+            is_variant: 0,
+            needs_variant: useFfmpeg ? 1 : 0,
+            sort_order: srcVid.sort_order,
+            post_tiktok: 0,
+            post_fb_profile: 1,
+            post_youtube: 0,
+            fb_page_urls: [],
+            scheduled_at: schedIso,
+            status: 'queued',
+          });
+          createdCount++;
+        }
+      }
+
+      db.addLog(
+        'info',
+        'video',
+        `🔀 Đã rải ${createdCount} lịch đăng lệch ${gapDays} ngày sang tài khoản phụ (bỏ qua ${skippedCount} trùng).`
+      );
+      res.json({ ok: true, createdCount, skippedCount, gapDays });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/videos/:id/make-variant', async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      const item = db.getVideoItemById(id);
+      if (!item) return res.status(404).json({ error: 'Không tìm thấy video.' });
+      if (!item.file_path || !fs.existsSync(item.file_path)) {
+        return res.status(400).json({ error: 'Không tìm thấy file video gốc trên máy.' });
+      }
+      const vRes = await videoVariant.createUniqueVideoVariant(item.file_path, {
+        variantTag: `v${item.id}_a${item.account_id}`,
+      });
+      const updated = db.updateVideoItem(id, {
+        file_path: vRes.outputPath,
+        file_size: vRes.sizeBytes,
+        is_variant: 1,
+        needs_variant: 0,
+      });
+      db.addLog(
+        'info',
+        'video',
+        `🎞️ Đã tạo bản video khác mã hash cho Video #${id} (MD5: ${vRes.originalMd5.slice(0, 8)} → ${vRes.variantMd5.slice(0, 8)}).`
+      );
+      res.json({
+        ok: true,
+        originalMd5: vRes.originalMd5,
+        variantMd5: vRes.variantMd5,
+        item: updated,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/videos/:id/rewrite-caption', async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      const item = db.getVideoItemById(id);
+      if (!item) return res.status(404).json({ error: 'Không tìm thấy video.' });
+      const settings = db.getAllSettings();
+      const newCaption = await videoVariant.rewriteVideoCaption(item.caption, {
+        mode: req.body?.mode || 'auto',
+        settings,
+      });
+      const updated = db.updateVideoItem(id, { caption: newCaption });
+      res.json(updated);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

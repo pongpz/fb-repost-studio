@@ -874,6 +874,41 @@ async function runTests() {
   assert.strictEqual(dueNow.length, 1);
   assert.strictEqual(dueNow[0].id, scan1.items[0].id);
 
+  const videoVariant = require('../src/videoVariant');
+  const ffmpegBin = videoVariant.resolveFfmpegPath();
+  assert.ok(ffmpegBin, 'ffmpeg-static should resolve');
+  const { execFileSync } = require('child_process');
+  const realMp4 = path.join(tmpVidDir, 'real_test.mp4');
+  execFileSync(
+    ffmpegBin,
+    ['-y', '-f', 'lavfi', '-i', 'color=c=blue:s=360x640:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', realMp4],
+    { stdio: 'ignore' }
+  );
+  const vRes = await videoVariant.createUniqueVideoVariant(realMp4, {
+    variantTag: 'smoke',
+    outputDir: tmpVidDir,
+  });
+  assert.ok(fs.existsSync(vRes.outputPath));
+  assert.ok(vRes.sizeBytes > 0);
+  assert.notStrictEqual(vRes.variantMd5, vRes.originalMd5);
+
+  const rwCap = await videoVariant.rewriteVideoCaption('Bán đất Phước Hải 100m2\n#phuochai', {
+    mode: 'spintax',
+    settings: bdsSettings,
+  });
+  assert.ok(rwCap.includes('Phước Hải'));
+
+  const vidAcc2 = db.createAccount({ name: 'Video Acc 2', role: 'both' });
+  const spreadItem = db.createVideoItem({
+    account_id: vidAcc2.id,
+    title: 'Spread copy',
+    caption: rwCap,
+    file_path: realMp4,
+    source_video_id: scan1.items[0].id,
+    needs_variant: 1,
+  });
+  assert.strictEqual(db.getVideoVariantForAccount(scan1.items[0].id, vidAcc2.id).id, spreadItem.id);
+
   let vidBrowser;
   try {
     vidBrowser = await chromium.launch({ headless: true, channel: 'chrome' });
