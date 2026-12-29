@@ -827,6 +827,108 @@ async function runTests() {
   fs.rmSync(tmpPortDb, { force: true });
   console.log('   OK: Portable path normalization passed.');
 
+  console.log('10. Testing Daily Video Scheduler (videoImporter, videoPoster, slot assignment)...');
+  assert.deepStrictEqual(db.parseTimeSlots('20:00, 11:30, 11:30, bad'), ['11:30', '20:00']);
+
+  const tmpVidDb = path.join(os.tmpdir(), `fb_video_test_${Date.now()}.db`);
+  const tmpVidDir = path.join(os.tmpdir(), `fb_video_dir_${Date.now()}`);
+  fs.mkdirSync(tmpVidDir, { recursive: true });
+  fs.writeFileSync(path.join(tmpVidDir, 'vid_1.mp4'), 'dummy mp4 1');
+  fs.writeFileSync(path.join(tmpVidDir, 'vid_1.txt'), 'Lô đất đẹp Phước Hải #bds');
+  fs.writeFileSync(path.join(tmpVidDir, 'vid_2.mp4'), 'dummy mp4 2');
+  fs.writeFileSync(path.join(tmpVidDir, 'vid_3.mov'), 'dummy mov 3');
+  fs.writeFileSync(path.join(tmpVidDir, 'note.txt'), 'ignored');
+
+  db.initDb(tmpVidDb);
+  const vidAcc = db.createAccount({ name: 'Video Acc', role: 'both' });
+  const videoImporter = require('../src/videoImporter');
+  const videoPoster = require('../src/videoPoster');
+
+  const scan1 = videoImporter.scanVideoFolder(tmpVidDir, {
+    accountId: vidAcc.id,
+    slots: ['11:30', '20:00'],
+    startDate: new Date(2026, 11, 30, 8, 0, 0).toISOString(),
+    defaultHashtags: '#phuochai',
+  });
+  assert.strictEqual(scan1.importedCount, 3);
+  assert.strictEqual(scan1.skippedCount, 0);
+  assert.strictEqual(scan1.items[0].caption, 'Lô đất đẹp Phước Hải #bds');
+  assert.ok(scan1.items[1].caption.includes('#phuochai'));
+
+  const vd0 = new Date(scan1.items[0].scheduled_at);
+  const vd1 = new Date(scan1.items[1].scheduled_at);
+  const vd2 = new Date(scan1.items[2].scheduled_at);
+  assert.strictEqual(`${vd0.getHours()}:${String(vd0.getMinutes()).padStart(2, '0')}`, '11:30');
+  assert.strictEqual(`${vd1.getHours()}:${String(vd1.getMinutes()).padStart(2, '0')}`, '20:00');
+  assert.strictEqual(`${vd2.getHours()}:${String(vd2.getMinutes()).padStart(2, '0')}`, '11:30');
+  assert.strictEqual(vd2.getDate(), vd0.getDate() + 1);
+
+  const scan2 = videoImporter.scanVideoFolder(tmpVidDir, { accountId: vidAcc.id });
+  assert.strictEqual(scan2.importedCount, 0);
+  assert.strictEqual(scan2.skippedCount, 3);
+
+  const dueNow = db.getDueVideoItems(new Date(2026, 11, 30, 12, 0, 0).toISOString());
+  assert.strictEqual(dueNow.length, 1);
+  assert.strictEqual(dueNow[0].id, scan1.items[0].id);
+
+  let vidBrowser;
+  try {
+    vidBrowser = await chromium.launch({ headless: true, channel: 'chrome' });
+  } catch {
+    vidBrowser = await chromium.launch({ headless: true });
+  }
+  try {
+    const vPage = await vidBrowser.newPage({ viewport: { width: 800, height: 600 } });
+    await vPage.setContent('<html><body><div id="captcha-verify-image"></div></body></html>');
+    assert.strictEqual(await videoPoster.detectTikTokAuthState(vPage), 'captcha');
+
+    await vPage.setContent('<html><body><button>Log in</button></body></html>');
+    assert.strictEqual(await videoPoster.detectTikTokAuthState(vPage), 'not_logged_in');
+
+    const dummyMp4 = path.join(tmpVidDir, 'vid_1.mp4');
+    await vPage.setContent(`
+      <html><body>
+        <input type="file" />
+        <div class="public-DraftEditor-content" contenteditable="true" style="width:300px;height:80px;border:1px solid #ccc;"></div>
+        <button data-e2e="post_video_button">Đăng</button>
+      </body></html>
+    `);
+    assert.strictEqual(await videoPoster.detectTikTokAuthState(vPage), 'logged_in');
+    const ttDry = await videoPoster.publishToTikTok(vPage, {
+      filePath: dummyMp4,
+      caption: 'Test TikTok caption #bds',
+      speed: 'fast',
+      dryRun: true,
+      skipNavigate: true,
+    });
+    assert.strictEqual(ttDry.ok, true);
+    assert.strictEqual(ttDry.dryRun, true);
+
+    await vPage.setContent(`
+      <html><body>
+        <input type="file" accept="video/*" />
+        <div role="textbox" contenteditable="true" style="width:300px;height:80px;border:1px solid #ccc;"></div>
+        <div role="button" aria-label="Đăng">Đăng</div>
+      </body></html>
+    `);
+    const fbDry = await videoPoster.publishToFacebookReels(vPage, {
+      filePath: dummyMp4,
+      caption: 'Test FB Reels caption #bds',
+      speed: 'fast',
+      dryRun: true,
+      skipNavigate: true,
+    });
+    assert.strictEqual(fbDry.ok, true);
+    assert.strictEqual(fbDry.dryRun, true);
+  } finally {
+    await vidBrowser.close();
+  }
+
+  db.closeDb();
+  fs.rmSync(tmpVidDb, { force: true });
+  fs.rmSync(tmpVidDir, { recursive: true, force: true });
+  console.log('   OK: Daily Video Scheduler passed.');
+
   console.log('ALL SMOKE TESTS PASSED!');
 }
 

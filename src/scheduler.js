@@ -4,6 +4,7 @@ const poster = require('./poster');
 const rewriter = require('./rewriter');
 const browserManager = require('./browserManager');
 const notifier = require('./notifier');
+const videoPoster = require('./videoPoster');
 
 let nextTaskId = 1;
 const tasks = [];
@@ -673,6 +674,24 @@ async function runSingleJobNow(jobId, { dryRun = false } = {}) {
   return await promise;
 }
 
+async function runVideoItemNow(videoId, { dryRun = false } = {}) {
+  const item = db.getVideoItemById(videoId);
+  if (!item) throw new Error(`Không tìm thấy video #${videoId}`);
+  const { promise } = enqueueTask({
+    taskKey: `video_item:${videoId}:${dryRun ? 'dry' : 'live'}`,
+    type: 'video_publish',
+    label: `🎬 ${dryRun ? 'Điền thử' : 'Đăng'} video #${item.id} (${item.file_name || item.title})`,
+    accountId: item.account_id,
+    fn: (ctx) =>
+      videoPoster.executeVideoItem(videoId, {
+        dryRun,
+        isCancelled: ctx.isCancelled,
+        onProgress: ctx.setProgress,
+      }),
+  });
+  return await promise;
+}
+
 async function runQueueNow() {
   const queued = db
     .listJobs({ status: 'queued', limit: 50 })
@@ -687,9 +706,35 @@ async function runQueueNow() {
 
 async function tick() {
   lastTickAt = new Date().toISOString();
-  if (getState().busy) return;
-
   const settings = db.getAllSettings();
+
+  if (settings.video_schedule_enabled === '1') {
+    const dueVideos = db.getDueVideoItems(new Date().toISOString());
+    for (const vid of dueVideos) {
+      const taskKey = `video_item:${vid.id}:live`;
+      const alreadyActive = tasks.some(
+        (t) =>
+          t.taskKey === taskKey &&
+          (t.status === 'queued' || t.status === 'running' || t.status === 'paused_auth')
+      );
+      if (alreadyActive) continue;
+      enqueueTask({
+        taskKey,
+        type: 'video_publish',
+        label: `🎬 Đăng video theo lịch #${vid.id} (${vid.file_name || vid.title})`,
+        accountId: vid.account_id,
+        fn: (ctx) =>
+          videoPoster.executeVideoItem(vid.id, {
+            dryRun: false,
+            isCancelled: ctx.isCancelled,
+            onProgress: ctx.setProgress,
+          }),
+      });
+      break;
+    }
+  }
+
+  if (getState().busy) return;
   if (settings.auto_mode_enabled !== '1') return;
 
   const intervalMin = Math.max(5, Number(settings.scan_interval_minutes) || 30);
@@ -1596,6 +1641,7 @@ module.exports = {
   runScanAllNow,
   runScanTodayToVaultNow,
   runSingleJobNow,
+  runVideoItemNow,
   runQueueNow,
   startQueueRun,
   startMultiAccountQueueRun,

@@ -57,6 +57,15 @@ const DEFAULT_SETTINGS = {
     'batdongsan, nhadat, realty, hotline, zalo, tiktok, .com, .vn',
   scrape_headless: '0',
   headless: '0',
+  video_schedule_enabled: '0',
+  video_schedule_account_id: '',
+  video_schedule_slots: '11:30,20:00',
+  video_schedule_jitter_min: '0',
+  video_schedule_post_tiktok: '1',
+  video_schedule_post_fb_profile: '1',
+  video_schedule_post_fb_pages_json: '[]',
+  video_schedule_folder: '',
+  video_schedule_default_hashtags: '#phuochai #bdsphuochai #datnenbariavungtau #batdongsan',
   update_repo: 'pongpz/fb-repost-studio',
   update_branch: 'main',
   update_github_token: '',
@@ -188,6 +197,29 @@ function initDb(customDbPath = null) {
       finished_at TEXT,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS video_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      title TEXT NOT NULL DEFAULT '',
+      caption TEXT NOT NULL DEFAULT '',
+      file_path TEXT NOT NULL,
+      file_name TEXT NOT NULL DEFAULT '',
+      file_size INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      post_tiktok INTEGER NOT NULL DEFAULT 1,
+      post_fb_profile INTEGER NOT NULL DEFAULT 1,
+      fb_page_urls_json TEXT NOT NULL DEFAULT '[]',
+      scheduled_at TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'queued',
+      tiktok_status TEXT NOT NULL DEFAULT 'pending',
+      fb_profile_status TEXT NOT NULL DEFAULT 'pending',
+      fb_pages_status_json TEXT NOT NULL DEFAULT '{}',
+      error_message TEXT NOT NULL DEFAULT '',
+      posted_at TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   const insertSetting = db.prepare(
@@ -234,6 +266,7 @@ function initDb(customDbPath = null) {
   }
   try {
     db.exec('CREATE INDEX IF NOT EXISTS idx_posts_content_hash ON posts(content_hash)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_video_items_sched ON video_items(status, scheduled_at)');
   } catch {
     // ignore
   }
@@ -1280,6 +1313,12 @@ function getDashboardStats() {
     .prepare("SELECT COUNT(*) AS c FROM accounts WHERE status = 'logged_in'")
     .get().c;
   const totalAccounts = d.prepare('SELECT COUNT(*) AS c FROM accounts').get().c;
+  const queuedVideos = d
+    .prepare("SELECT COUNT(*) AS c FROM video_items WHERE status = 'queued'")
+    .get().c;
+  const postedVideos = d
+    .prepare("SELECT COUNT(*) AS c FROM video_items WHERE status = 'posted'")
+    .get().c;
 
   return {
     totalPosts,
@@ -1292,7 +1331,281 @@ function getDashboardStats() {
     failedJobs,
     readyAccounts,
     totalAccounts,
+    queuedVideos,
+    postedVideos,
   };
+}
+
+function parseTimeSlots(slotsInput) {
+  const raw = Array.isArray(slotsInput)
+    ? slotsInput
+    : String(slotsInput || '').split(/[,;]/);
+  const valid = [];
+  for (const item of raw) {
+    const m = String(item || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) continue;
+    const hh = Number(m[1]);
+    const mm = Number(m[2]);
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      valid.push(`${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`);
+    }
+  }
+  const uniq = Array.from(new Set(valid)).sort();
+  return uniq.length > 0 ? uniq : ['11:30', '20:00'];
+}
+
+function hydrateVideoItem(row) {
+  if (!row) return row;
+  return {
+    ...row,
+    fb_page_urls: safeJsonParse(row.fb_page_urls_json || '[]', []),
+    fb_pages_status: safeJsonParse(row.fb_pages_status_json || '{}', {}),
+  };
+}
+
+function listVideoItems({ accountId = null, status = 'all', limit = 500 } = {}) {
+  const where = [];
+  const params = [];
+  if (accountId) {
+    where.push('v.account_id = ?');
+    params.push(Number(accountId));
+  }
+  if (status && status !== 'all') {
+    if (status === 'failed_all') {
+      where.push("v.status IN ('failed', 'partial', 'paused_auth')");
+    } else {
+      where.push('v.status = ?');
+      params.push(status);
+    }
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const rows = db
+    .prepare(
+      `SELECT v.*, a.name AS account_name
+       FROM video_items v
+       LEFT JOIN accounts a ON a.id = v.account_id
+       ${whereSql}
+       ORDER BY
+         CASE
+           WHEN v.status = 'queued' THEN 0
+           WHEN v.status = 'paused_auth' THEN 1
+           WHEN v.status = 'partial' THEN 2
+           WHEN v.status = 'failed' THEN 3
+           ELSE 4
+         END,
+         v.scheduled_at ASC,
+         v.sort_order ASC,
+         v.id ASC
+       LIMIT ?`
+    )
+    .all(...params, Number(limit) || 500);
+  return rows.map(hydrateVideoItem);
+}
+
+function getVideoItemById(id) {
+  const row = db
+    .prepare(
+      `SELECT v.*, a.name AS account_name
+       FROM video_items v
+       LEFT JOIN accounts a ON a.id = v.account_id
+       WHERE v.id = ?`
+    )
+    .get(Number(id));
+  return hydrateVideoItem(row);
+}
+
+function getVideoItemByFilePath(accountId, filePath) {
+  const row = db
+    .prepare('SELECT * FROM video_items WHERE account_id = ? AND file_path = ?')
+    .get(Number(accountId), String(filePath || ''));
+  return hydrateVideoItem(row);
+}
+
+function createVideoItem(data) {
+  const ts = nowIso();
+  const pageUrlsJson = Array.isArray(data.fb_page_urls)
+    ? JSON.stringify(data.fb_page_urls)
+    : data.fb_page_urls_json || '[]';
+  const info = db
+    .prepare(
+      `INSERT INTO video_items (
+         account_id, title, caption, file_path, file_name, file_size, sort_order,
+         post_tiktok, post_fb_profile, fb_page_urls_json, scheduled_at,
+         status, tiktok_status, fb_profile_status, fb_pages_status_json,
+         error_message, posted_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      Number(data.account_id),
+      data.title || '',
+      data.caption || '',
+      data.file_path,
+      data.file_name || path.basename(data.file_path || ''),
+      Number(data.file_size) || 0,
+      Number(data.sort_order) || 0,
+      data.post_tiktok === 0 || data.post_tiktok === false ? 0 : 1,
+      data.post_fb_profile === 0 || data.post_fb_profile === false ? 0 : 1,
+      pageUrlsJson,
+      data.scheduled_at || '',
+      data.status || 'queued',
+      data.tiktok_status || 'pending',
+      data.fb_profile_status || 'pending',
+      data.fb_pages_status_json || '{}',
+      data.error_message || '',
+      data.posted_at || '',
+      ts,
+      ts
+    );
+  return getVideoItemById(info.lastInsertRowid);
+}
+
+function updateVideoItem(id, patch) {
+  const allowed = [
+    'account_id',
+    'title',
+    'caption',
+    'file_path',
+    'file_name',
+    'file_size',
+    'sort_order',
+    'post_tiktok',
+    'post_fb_profile',
+    'fb_page_urls_json',
+    'scheduled_at',
+    'status',
+    'tiktok_status',
+    'fb_profile_status',
+    'fb_pages_status_json',
+    'error_message',
+    'posted_at',
+  ];
+  const sets = [];
+  const vals = [];
+  for (const key of allowed) {
+    if (patch[key] !== undefined) {
+      sets.push(`${key} = ?`);
+      vals.push(patch[key]);
+    }
+  }
+  if (Array.isArray(patch.fb_page_urls)) {
+    sets.push('fb_page_urls_json = ?');
+    vals.push(JSON.stringify(patch.fb_page_urls));
+  }
+  if (patch.fb_pages_status && typeof patch.fb_pages_status === 'object') {
+    sets.push('fb_pages_status_json = ?');
+    vals.push(JSON.stringify(patch.fb_pages_status));
+  }
+  if (sets.length === 0) return getVideoItemById(id);
+  sets.push('updated_at = ?');
+  vals.push(nowIso());
+  vals.push(Number(id));
+  db.prepare(`UPDATE video_items SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+  return getVideoItemById(id);
+}
+
+function deleteVideoItem(id) {
+  db.prepare('DELETE FROM video_items WHERE id = ?').run(Number(id));
+}
+
+function bulkDeleteVideoItems(ids) {
+  const clean = (ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  if (clean.length === 0) return 0;
+  const placeholders = clean.map(() => '?').join(',');
+  const info = db.prepare(`DELETE FROM video_items WHERE id IN (${placeholders})`).run(...clean);
+  return info.changes || 0;
+}
+
+function getDueVideoItems(referenceIso = nowIso()) {
+  const rows = db
+    .prepare(
+      `SELECT v.*, a.name AS account_name
+       FROM video_items v
+       LEFT JOIN accounts a ON a.id = v.account_id
+       WHERE v.status = 'queued' AND v.scheduled_at != '' AND v.scheduled_at <= ?
+       ORDER BY v.scheduled_at ASC, v.sort_order ASC, v.id ASC`
+    )
+    .all(referenceIso);
+  return rows.map(hydrateVideoItem);
+}
+
+function assignVideoScheduleSlots({
+  accountId = null,
+  slots = ['11:30', '20:00'],
+  startDate = null,
+  jitterMin = 0,
+  onlyUnscheduled = false,
+} = {}) {
+  const cleanSlots = parseTimeSlots(slots);
+  const where = ["status = 'queued'"];
+  const params = [];
+  if (accountId) {
+    where.push('account_id = ?');
+    params.push(Number(accountId));
+  }
+  if (onlyUnscheduled) {
+    where.push("(scheduled_at IS NULL OR scheduled_at = '')");
+  }
+  const rows = db
+    .prepare(
+      `SELECT * FROM video_items WHERE ${where.join(' AND ')} ORDER BY sort_order ASC, id ASC`
+    )
+    .all(...params);
+
+  const baseDate = startDate ? new Date(startDate) : new Date();
+  const minMs = startDate ? baseDate.getTime() : baseDate.getTime() + 60 * 1000;
+  const maxJitter = Math.max(0, Math.min(30, Number(jitterMin) || 0));
+
+  let startTimeMs = minMs;
+  if (onlyUnscheduled) {
+    const maxRow = db
+      .prepare(
+        accountId
+          ? "SELECT MAX(scheduled_at) AS max_sched FROM video_items WHERE status = 'queued' AND account_id = ? AND scheduled_at != ''"
+          : "SELECT MAX(scheduled_at) AS max_sched FROM video_items WHERE status = 'queued' AND scheduled_at != ''"
+      )
+      .get(...(accountId ? [Number(accountId)] : []));
+    if (maxRow?.max_sched) {
+      const parsedMax = new Date(maxRow.max_sched).getTime();
+      if (!Number.isNaN(parsedMax) && parsedMax >= startTimeMs) {
+        startTimeMs = parsedMax + 60 * 1000;
+      }
+    }
+  }
+
+  const cursorDay = new Date(startTimeMs);
+  cursorDay.setHours(0, 0, 0, 0);
+
+  let dayOffset = 0;
+  let slotIdx = 0;
+  const upd = db.prepare('UPDATE video_items SET scheduled_at = ?, updated_at = ? WHERE id = ?');
+  const updatedItems = [];
+
+  for (const row of rows) {
+    let slotDate = null;
+    while (!slotDate) {
+      const d = new Date(cursorDay);
+      d.setDate(cursorDay.getDate() + dayOffset);
+      const [hh, mm] = cleanSlots[slotIdx].split(':').map(Number);
+      d.setHours(hh, mm, 0, 0);
+      if (d.getTime() >= startTimeMs) {
+        slotDate = d;
+      }
+      slotIdx++;
+      if (slotIdx >= cleanSlots.length) {
+        slotIdx = 0;
+        dayOffset++;
+      }
+    }
+    if (maxJitter > 0) {
+      const deltaMin = Math.floor(Math.random() * (maxJitter * 2 + 1)) - maxJitter;
+      slotDate = new Date(slotDate.getTime() + deltaMin * 60 * 1000);
+    }
+    const iso = slotDate.toISOString();
+    upd.run(iso, nowIso(), row.id);
+    updatedItems.push(getVideoItemById(row.id));
+  }
+
+  return { updatedCount: updatedItems.length, slots: cleanSlots, items: updatedItems };
 }
 
 function safeJsonParse(str, fallback) {
@@ -1362,6 +1675,16 @@ module.exports = {
   reassignJobToDestination,
   listJobs,
   getDashboardStats,
+  parseTimeSlots,
+  listVideoItems,
+  getVideoItemById,
+  getVideoItemByFilePath,
+  createVideoItem,
+  updateVideoItem,
+  deleteVideoItem,
+  bulkDeleteVideoItems,
+  getDueVideoItems,
+  assignVideoScheduleSlots,
   portableBasename,
   normalizePortablePaths,
   safeJsonParse,

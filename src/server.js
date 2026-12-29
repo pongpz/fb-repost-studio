@@ -9,6 +9,8 @@ const updater = require('./updater');
 const deduper = require('./deduper');
 const importer = require('./importer');
 const imageFilter = require('./imageFilter');
+const videoImporter = require('./videoImporter');
+const videoPoster = require('./videoPoster');
 
 const PORT = Number(process.env.PORT) || 3456;
 const HOST = '127.0.0.1';
@@ -1112,6 +1114,235 @@ function createApp() {
       updater.scheduleSelfRestart();
     } catch (err) {
       res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Daily Video Scheduler (TikTok + Facebook Reels)
+  app.get('/api/videos', (req, res) => {
+    const settings = db.getAllSettings();
+    const accounts = db.listAccounts();
+    const fbPages = db.listDestinations().filter((d) => d.type === 'page');
+    const accountId = Number(settings.video_schedule_account_id) || accounts[0]?.id || null;
+    const status = String(req.query.status || 'all');
+    const items = db.listVideoItems({ status, limit: 500 });
+    res.json({
+      config: {
+        enabled: settings.video_schedule_enabled === '1',
+        account_id: accountId ? String(accountId) : '',
+        slots: settings.video_schedule_slots || '11:30,20:00',
+        jitter_min: Number(settings.video_schedule_jitter_min) || 0,
+        post_tiktok: settings.video_schedule_post_tiktok !== '0',
+        post_fb_profile: settings.video_schedule_post_fb_profile !== '0',
+        fb_page_urls: db.safeJsonParse(settings.video_schedule_post_fb_pages_json || '[]', []),
+        folder: settings.video_schedule_folder || '',
+        default_hashtags: settings.video_schedule_default_hashtags || '',
+      },
+      items,
+      accounts,
+      fbPages,
+    });
+  });
+
+  app.put('/api/videos/config', (req, res) => {
+    try {
+      const b = req.body || {};
+      const slots = db.parseTimeSlots(b.slots || '11:30,20:00').join(',');
+      const fbPageUrls = Array.isArray(b.fb_page_urls)
+        ? b.fb_page_urls.map((u) => String(u || '').trim()).filter(Boolean)
+        : [];
+      db.setSettings({
+        video_schedule_enabled: b.enabled ? '1' : '0',
+        video_schedule_account_id: b.account_id ? String(b.account_id) : '',
+        video_schedule_slots: slots,
+        video_schedule_jitter_min: String(Math.max(0, Math.min(30, Number(b.jitter_min) || 0))),
+        video_schedule_post_tiktok: b.post_tiktok === false ? '0' : '1',
+        video_schedule_post_fb_profile: b.post_fb_profile === false ? '0' : '1',
+        video_schedule_post_fb_pages_json: JSON.stringify(fbPageUrls),
+        video_schedule_folder: String(b.folder || '').trim(),
+        video_schedule_default_hashtags: String(b.default_hashtags || '').trim(),
+      });
+      let recalculated = null;
+      if (b.recalculate) {
+        recalculated = db.assignVideoScheduleSlots({
+          accountId: b.account_id ? Number(b.account_id) : null,
+          slots,
+          jitterMin: Number(b.jitter_min) || 0,
+          onlyUnscheduled: false,
+        });
+      }
+      res.json({ ok: true, slots, recalculatedCount: recalculated?.updatedCount || 0 });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/videos/scan-folder', (req, res) => {
+    try {
+      const settings = db.getAllSettings();
+      const b = req.body || {};
+      const folderPath = String(b.folder_path || settings.video_schedule_folder || '').trim();
+      const accountId = Number(b.account_id || settings.video_schedule_account_id) || db.listAccounts()[0]?.id;
+      const slots = b.slots || settings.video_schedule_slots || '11:30,20:00';
+      const jitterMin = Number(b.jitter_min ?? settings.video_schedule_jitter_min) || 0;
+      const postTiktok = b.post_tiktok !== undefined ? Boolean(b.post_tiktok) : settings.video_schedule_post_tiktok !== '0';
+      const postFbProfile = b.post_fb_profile !== undefined ? Boolean(b.post_fb_profile) : settings.video_schedule_post_fb_profile !== '0';
+      const fbPageUrls = Array.isArray(b.fb_page_urls)
+        ? b.fb_page_urls
+        : db.safeJsonParse(settings.video_schedule_post_fb_pages_json || '[]', []);
+      const defaultHashtags = b.default_hashtags !== undefined ? b.default_hashtags : settings.video_schedule_default_hashtags || '';
+
+      const result = videoImporter.scanVideoFolder(folderPath, {
+        accountId,
+        postTiktok,
+        postFbProfile,
+        fbPageUrls,
+        defaultHashtags,
+        slots,
+        jitterMin,
+      });
+      db.setSettings({ video_schedule_folder: result.folder });
+      db.addLog('info', 'video', `📂 Đã nạp ${result.importedCount} video mới (bỏ qua ${result.skippedCount} trùng) từ "${result.folder}".`);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/videos/add', (req, res) => {
+    try {
+      const settings = db.getAllSettings();
+      const b = req.body || {};
+      const filePath = String(b.file_path || '').trim();
+      if (!filePath || !fs.existsSync(filePath)) {
+        return res.status(400).json({ error: 'Không tìm thấy file video trên máy.' });
+      }
+      const accountId = Number(b.account_id || settings.video_schedule_account_id) || db.listAccounts()[0]?.id;
+      const created = db.createVideoItem({
+        account_id: accountId,
+        title: b.title || path.basename(filePath, path.extname(filePath)),
+        caption: b.caption || '',
+        file_path: filePath,
+        file_name: path.basename(filePath),
+        file_size: fs.statSync(filePath).size || 0,
+        post_tiktok: b.post_tiktok === false ? 0 : 1,
+        post_fb_profile: b.post_fb_profile === false ? 0 : 1,
+        fb_page_urls: Array.isArray(b.fb_page_urls) ? b.fb_page_urls : [],
+      });
+      db.assignVideoScheduleSlots({
+        accountId,
+        slots: settings.video_schedule_slots || '11:30,20:00',
+        jitterMin: Number(settings.video_schedule_jitter_min) || 0,
+        onlyUnscheduled: true,
+      });
+      res.json(db.getVideoItemById(created.id));
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.patch('/api/videos/:id', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      const item = db.getVideoItemById(id);
+      if (!item) return res.status(404).json({ error: 'Không tìm thấy video.' });
+      const b = req.body || {};
+      const patch = {};
+      if (b.caption !== undefined) patch.caption = String(b.caption);
+      if (b.scheduled_at !== undefined) patch.scheduled_at = String(b.scheduled_at);
+      if (b.post_tiktok !== undefined) patch.post_tiktok = b.post_tiktok ? 1 : 0;
+      if (b.post_fb_profile !== undefined) patch.post_fb_profile = b.post_fb_profile ? 1 : 0;
+      if (Array.isArray(b.fb_page_urls)) patch.fb_page_urls = b.fb_page_urls;
+      if (b.status !== undefined) {
+        patch.status = String(b.status);
+        if (b.status === 'queued') {
+          patch.error_message = '';
+          if (item.tiktok_status === 'failed' || item.tiktok_status === 'paused_auth') patch.tiktok_status = 'pending';
+          if (item.fb_profile_status === 'failed' || item.fb_profile_status === 'paused_auth') patch.fb_profile_status = 'pending';
+        }
+      }
+      res.json(db.updateVideoItem(id, patch));
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/videos/:id', (req, res) => {
+    db.deleteVideoItem(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  app.post('/api/videos/bulk-delete', (req, res) => {
+    const deleted = db.bulkDeleteVideoItems(req.body?.ids || []);
+    res.json({ ok: true, deleted });
+  });
+
+  app.post('/api/videos/recalculate-schedule', (req, res) => {
+    try {
+      const settings = db.getAllSettings();
+      const b = req.body || {};
+      const result = db.assignVideoScheduleSlots({
+        accountId: b.account_id ? Number(b.account_id) : Number(settings.video_schedule_account_id) || null,
+        slots: b.slots || settings.video_schedule_slots || '11:30,20:00',
+        startDate: b.start_date || null,
+        jitterMin: Number(b.jitter_min ?? settings.video_schedule_jitter_min) || 0,
+        onlyUnscheduled: false,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/videos/:id/run', (req, res) => {
+    const id = Number(req.params.id);
+    const dryRun = Boolean(req.body?.dryRun);
+    scheduler.runVideoItemNow(id, { dryRun }).catch((err) => {
+      db.addLog('error', 'video', `Lỗi chạy Video #${id}: ${err.message}`);
+    });
+    res.json({ ok: true, started: true });
+  });
+
+  app.post('/api/videos/open-tiktok-login', async (req, res) => {
+    try {
+      const settings = db.getAllSettings();
+      const accountId = Number(req.body?.account_id || settings.video_schedule_account_id) || db.listAccounts()[0]?.id;
+      const result = await videoPoster.openTikTokLogin(accountId);
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/videos/:id/stream', (req, res) => {
+    const item = db.getVideoItemById(Number(req.params.id));
+    if (!item || !item.file_path || !fs.existsSync(item.file_path)) {
+      return res.status(404).end();
+    }
+    const stat = fs.statSync(item.file_path);
+    const fileSize = stat.size;
+    const range = req.headers.range;
+    const ext = path.extname(item.file_path).toLowerCase();
+    const mime = ext === '.mov' ? 'video/quicktime' : ext === '.webm' ? 'video/webm' : 'video/mp4';
+
+    if (range) {
+      const parts = range.replace(/bytes=/, '').split('-');
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+      const chunksize = end - start + 1;
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': chunksize,
+        'Content-Type': mime,
+      });
+      fs.createReadStream(item.file_path, { start, end }).pipe(res);
+    } else {
+      res.writeHead(200, {
+        'Content-Length': fileSize,
+        'Accept-Ranges': 'bytes',
+        'Content-Type': mime,
+      });
+      fs.createReadStream(item.file_path).pipe(res);
     }
   });
 

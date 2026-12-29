@@ -21,6 +21,7 @@
         <button class="nav-btn active" data-tab="overview">Tổng quan</button>
         <button class="nav-btn" data-tab="posts">Kho bài & Duyệt đăng</button>
         <button class="nav-btn" data-tab="queue" id="nav-btn-queue">Hàng đợi / Đăng lại</button>
+        <button class="nav-btn" data-tab="videos" id="nav-btn-videos">🎬 Lịch Video (TikTok + FB)</button>
         <button class="nav-btn" data-tab="publish">Cấu hình đăng bài</button>
         <button class="nav-btn" data-tab="accounts">Tài khoản Chrome</button>
         <button class="nav-btn" data-tab="sources">Nguồn & Đích đăng</button>
@@ -245,6 +246,94 @@
         </div>
 
         <div id="queue-jobs-list" class="posts-grid"></div>
+      </section>
+
+      <!-- TAB: LỊCH VIDEO (TIKTOK + FB REELS) -->
+      <section id="tab-videos" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h1>🎬 Lịch Video (TikTok + Facebook Reels)</h1>
+            <p class="muted">Tự động đăng video mỗi ngày lên TikTok, Facebook Reels Trang cá nhân và Fanpage.</p>
+          </div>
+          <div class="header-actions">
+            <label class="switch-label" style="margin-right:8px;">
+              <input type="checkbox" id="video-schedule-enabled" />
+              <span>Bật tự động đăng theo lịch (2 video/ngày)</span>
+            </label>
+            <button class="btn btn-secondary" id="btn-video-tiktok-login" type="button">🔐 Mở TikTok đăng nhập</button>
+            <button class="btn btn-primary" id="btn-video-scan-folder" type="button">📂 Nạp thư mục Video</button>
+          </div>
+        </header>
+
+        <div id="video-live-status" class="banner hidden"></div>
+
+        <div class="card" style="margin-bottom:16px;">
+          <div class="card-header">
+            <h2>Cấu hình lịch đăng Video</h2>
+            <div class="btn-row">
+              <button class="btn btn-secondary" id="btn-video-save-config" type="button">💾 Lưu cấu hình</button>
+              <button class="btn btn-primary" id="btn-video-recalc" type="button">🗓️ Chia lại lịch (2 video/ngày)</button>
+            </div>
+          </div>
+          <div class="two-col">
+            <div>
+              <div class="form-group">
+                <label>Tài khoản Chrome chạy lịch Video</label>
+                <select class="select" id="video-account-id"></select>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>Khung giờ 1 (Sáng/Trưa)</label>
+                  <input class="input" id="video-slot-1" type="time" value="11:30" />
+                </div>
+                <div class="form-group">
+                  <label>Khung giờ 2 (Tối)</label>
+                  <input class="input" id="video-slot-2" type="time" value="20:00" />
+                </div>
+                <div class="form-group">
+                  <label>Độ lệch ngẫu nhiên (± phút)</label>
+                  <input class="input" id="video-jitter-min" type="number" min="0" max="30" value="0" />
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Thư mục chứa Video (.mp4, .mov)</label>
+                <input class="input" id="video-folder-path" placeholder="Ví dụ: D:\Videos_BDS" />
+                <div class="muted" style="font-size:12px; margin-top:4px;">Mẹo: Nếu có file .txt cùng tên video (vd: <code>video1.mp4</code> + <code>video1.txt</code>), tool tự lấy nội dung trong file .txt làm caption.</div>
+              </div>
+            </div>
+            <div>
+              <div class="form-group">
+                <label>Nơi đăng mặc định</label>
+                <div class="btn-row" style="gap:14px; margin-top:4px;">
+                  <label class="switch-label"><input type="checkbox" id="video-post-tiktok" checked /><span>TikTok</span></label>
+                  <label class="switch-label"><input type="checkbox" id="video-post-fb-profile" checked /><span>FB Reels (Trang cá nhân)</span></label>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Link Fanpage Facebook đăng Reels kèm theo (mỗi dòng 1 link, có thể bỏ trống)</label>
+                <textarea class="textarea" id="video-fb-page-urls" rows="3" placeholder="https://www.facebook.com/tenpage1"></textarea>
+                <div id="video-fb-pages-quick" class="btn-row" style="margin-top:6px;"></div>
+              </div>
+              <div class="form-group">
+                <label>Hashtag mặc định (khi video chưa có file .txt đi kèm)</label>
+                <input class="input" id="video-default-hashtags" placeholder="#phuochai #bdsphuochai #datnenbariavungtau #batdongsan" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Danh sách Video theo lịch</h2>
+            <div class="btn-row" id="video-filter-pills">
+              <button class="pill pill-btn active" data-video-status="queued" type="button">⏳ Chờ đăng</button>
+              <button class="pill pill-btn" data-video-status="posted" type="button">✅ Đã đăng</button>
+              <button class="pill pill-btn" data-video-status="failed_all" type="button">❌ Lỗi / Xác minh</button>
+              <button class="pill pill-btn" data-video-status="all" type="button">Tất cả</button>
+            </div>
+          </div>
+          <div id="videos-list" class="posts-grid"></div>
+        </div>
       </section>
 
       <!-- TAB 3: CẤU HÌNH ĐĂNG BÀI -->

@@ -74,6 +74,9 @@ function switchTab(tabName) {
   if (tabName === 'queue') {
     loadQueueJobs();
   }
+  if (tabName === 'videos') {
+    loadVideos();
+  }
 }
 window.switchTab = switchTab;
 
@@ -247,6 +250,11 @@ async function refreshStatus() {
       navQueueBtn.textContent =
         s.queuedJobs > 0 ? `Hàng đợi / Đăng lại (${s.queuedJobs})` : 'Hàng đợi / Đăng lại';
     }
+    const navVideosBtn = document.getElementById('nav-btn-videos');
+    if (navVideosBtn) {
+      navVideosBtn.textContent =
+        s.queuedVideos > 0 ? `🎬 Lịch Video (${s.queuedVideos})` : '🎬 Lịch Video (TikTok + FB)';
+    }
     const qpQueued = document.getElementById('qpill-queued');
     const qpSuccess = document.getElementById('qpill-success');
     const qpFailed = document.getElementById('qpill-failed');
@@ -298,6 +306,9 @@ async function refreshStatus() {
     if ((lastSchedulerBusy && !data.scheduler.busy) || activeCount < lastActiveTaskCount) {
       loadQueueJobs();
       loadPosts(false);
+      if (document.getElementById('tab-videos')?.classList.contains('active')) {
+        loadVideos();
+      }
     }
     lastSchedulerBusy = Boolean(data.scheduler.busy);
     lastActiveTaskCount = activeCount;
@@ -2524,3 +2535,313 @@ document.getElementById('btn-queue-refresh').onclick = () => loadQueueJobs();
     refreshLogs();
   }, 2000);
 })();
+
+
+// ===== DAILY VIDEO SCHEDULER (TIKTOK + FB REELS) =====
+let videoStatusFilter = 'queued';
+
+function toLocalDatetimeInput(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function getVideoConfigPayload(recalculate = false) {
+  const s1 = (document.getElementById('video-slot-1')?.value || '11:30').trim();
+  const s2 = (document.getElementById('video-slot-2')?.value || '20:00').trim();
+  const slots = [s1, s2].filter(Boolean).join(',') || '11:30,20:00';
+  const pageUrls = String(document.getElementById('video-fb-page-urls')?.value || '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return {
+    enabled: Boolean(document.getElementById('video-schedule-enabled')?.checked),
+    account_id: document.getElementById('video-account-id')?.value || '',
+    slots,
+    jitter_min: Number(document.getElementById('video-jitter-min')?.value) || 0,
+    post_tiktok: Boolean(document.getElementById('video-post-tiktok')?.checked),
+    post_fb_profile: Boolean(document.getElementById('video-post-fb-profile')?.checked),
+    fb_page_urls: pageUrls,
+    folder: String(document.getElementById('video-folder-path')?.value || '').trim(),
+    default_hashtags: String(document.getElementById('video-default-hashtags')?.value || '').trim(),
+    recalculate,
+  };
+}
+
+function videoTargetPill(label, st) {
+  if (st === 'success') return `<span class="pill badge-success">${esc(label)}: Xong</span>`;
+  if (st === 'paused_auth') return `<span class="pill badge-danger">${esc(label)}: Chờ xác minh</span>`;
+  if (st === 'failed') return `<span class="pill badge-danger">${esc(label)}: Lỗi</span>`;
+  return `<span class="pill badge-muted">${esc(label)}: Chờ</span>`;
+}
+
+async function loadVideos() {
+  try {
+    const data = await api(`/api/videos?status=${encodeURIComponent(videoStatusFilter)}`);
+    const cfg = data.config || {};
+    const accSel = document.getElementById('video-account-id');
+    if (accSel) {
+      accSel.innerHTML = (data.accounts || [])
+        .map((a) => `<option value="${a.id}">${esc(a.name)} (#${a.id})</option>`)
+        .join('');
+      if (cfg.account_id) accSel.value = cfg.account_id;
+    }
+
+    const enabledEl = document.getElementById('video-schedule-enabled');
+    if (enabledEl) enabledEl.checked = Boolean(cfg.enabled);
+
+    const slotParts = String(cfg.slots || '11:30,20:00').split(',').map((s) => s.trim()).filter(Boolean);
+    const s1El = document.getElementById('video-slot-1');
+    const s2El = document.getElementById('video-slot-2');
+    if (s1El) s1El.value = slotParts[0] || '11:30';
+    if (s2El) s2El.value = slotParts[1] || '20:00';
+
+    const jitterEl = document.getElementById('video-jitter-min');
+    if (jitterEl) jitterEl.value = String(cfg.jitter_min ?? 0);
+
+    const ttEl = document.getElementById('video-post-tiktok');
+    if (ttEl) ttEl.checked = cfg.post_tiktok !== false;
+    const fbEl = document.getElementById('video-post-fb-profile');
+    if (fbEl) fbEl.checked = cfg.post_fb_profile !== false;
+
+    const pagesEl = document.getElementById('video-fb-page-urls');
+    if (pagesEl) pagesEl.value = (cfg.fb_page_urls || []).join('\n');
+
+    const quickPages = document.getElementById('video-fb-pages-quick');
+    if (quickPages) {
+      quickPages.innerHTML = (data.fbPages || [])
+        .filter((p) => p.url)
+        .map(
+          (p) =>
+            `<button type="button" class="btn btn-sm btn-ghost" onclick="addVideoFbPageUrl('${esc(p.url)}')">+ ${esc(p.name)}</button>`
+        )
+        .join('');
+    }
+
+    const folderEl = document.getElementById('video-folder-path');
+    if (folderEl) folderEl.value = cfg.folder || '';
+    const tagsEl = document.getElementById('video-default-hashtags');
+    if (tagsEl) tagsEl.value = cfg.default_hashtags || '';
+
+    renderVideosList(data.items || []);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+window.addVideoFbPageUrl = (url) => {
+  const el = document.getElementById('video-fb-page-urls');
+  if (!el) return;
+  const lines = el.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (!lines.includes(url)) {
+    lines.push(url);
+    el.value = lines.join('\n');
+  }
+};
+
+function renderVideosList(items) {
+  const listEl = document.getElementById('videos-list');
+  if (!listEl) return;
+  if (items.length === 0) {
+    listEl.innerHTML = `<div class="card muted" style="text-align:center; padding:24px;">Chưa có video nào trong mục này. Nhập đường dẫn thư mục rồi bấm <strong>📂 Nạp thư mục Video</strong>.</div>`;
+    return;
+  }
+  listEl.innerHTML = items
+    .map((v) => {
+      const pageCount = (v.fb_page_urls || []).length;
+      const pagesDone = Object.values(v.fb_pages_status || {}).filter((s) => s === 'success').length;
+      const pagesPill = pageCount > 0 ? `<span class="pill badge-blue">Page: ${pagesDone}/${pageCount}</span>` : '';
+      return `
+      <div class="card" style="padding:14px;">
+        <div style="display:flex; gap:14px; align-items:flex-start; flex-wrap:wrap;">
+          <video src="/api/videos/${v.id}/stream" controls preload="metadata" style="width:110px; height:160px; border-radius:10px; background:#0f172a; object-fit:cover; flex-shrink:0;"></video>
+          <div style="flex:1; min-width:260px;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+              <strong>Video #${v.id} · ${esc(v.file_name)}</strong>
+              ${statusBadge(v.status)}
+              <span class="pill badge-muted">👤 ${esc(v.account_name || '')}</span>
+              ${v.post_tiktok ? videoTargetPill('TikTok', v.tiktok_status) : ''}
+              ${v.post_fb_profile ? videoTargetPill('FB Cá nhân', v.fb_profile_status) : ''}
+              ${pagesPill}
+            </div>
+            ${v.error_message ? `<div class="muted" style="color:#dc2626; font-size:12px; margin-bottom:6px;">⚠️ ${esc(v.error_message)}</div>` : ''}
+            <div class="form-row" style="margin-bottom:8px;">
+              <div class="form-group" style="max-width:240px;">
+                <label style="font-size:12px;">Giờ hẹn đăng</label>
+                <input type="datetime-local" class="input" id="vid-sched-${v.id}" value="${esc(toLocalDatetimeInput(v.scheduled_at))}" />
+              </div>
+              <div class="form-group" style="display:flex; align-items:flex-end; gap:12px;">
+                <label class="switch-label"><input type="checkbox" id="vid-tt-${v.id}" ${v.post_tiktok ? 'checked' : ''} /><span>TikTok</span></label>
+                <label class="switch-label"><input type="checkbox" id="vid-fb-${v.id}" ${v.post_fb_profile ? 'checked' : ''} /><span>FB Reels</span></label>
+              </div>
+            </div>
+            <textarea class="textarea" id="vid-cap-${v.id}" rows="3" style="margin-bottom:8px;">${esc(v.caption || '')}</textarea>
+            <div class="btn-row">
+              <button type="button" class="btn btn-sm btn-secondary" onclick="saveVideoItem(${v.id})">💾 Lưu</button>
+              <button type="button" class="btn btn-sm btn-secondary" onclick="runVideoItem(${v.id}, true)">🧪 Điền thử</button>
+              <button type="button" class="btn btn-sm btn-primary" onclick="runVideoItem(${v.id}, false)">🚀 Đăng ngay</button>
+              ${v.status !== 'queued' ? `<button type="button" class="btn btn-sm btn-secondary" onclick="retryVideoItem(${v.id})">🔄 Đưa lại vào lịch</button>` : ''}
+              <button type="button" class="btn btn-sm btn-danger" onclick="deleteVideoItem(${v.id})">🗑️ Xóa</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+window.saveVideoItem = async (id) => {
+  try {
+    const dtVal = document.getElementById(`vid-sched-${id}`)?.value;
+    const scheduledAt = dtVal ? new Date(dtVal).toISOString() : '';
+    await api(`/api/videos/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        caption: document.getElementById(`vid-cap-${id}`)?.value || '',
+        scheduled_at: scheduledAt,
+        post_tiktok: Boolean(document.getElementById(`vid-tt-${id}`)?.checked),
+        post_fb_profile: Boolean(document.getElementById(`vid-fb-${id}`)?.checked),
+      }),
+    });
+    toast(`Đã lưu Video #${id}.`);
+    loadVideos();
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
+window.runVideoItem = async (id, dryRun) => {
+  try {
+    await api(`/api/videos/${id}/run`, {
+      method: 'POST',
+      body: JSON.stringify({ dryRun: Boolean(dryRun) }),
+    });
+    toast(dryRun ? `Đang mở Chrome điền thử Video #${id}...` : `Đang chạy đăng Video #${id}...`);
+    refreshStatus();
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
+window.retryVideoItem = async (id) => {
+  try {
+    await api(`/api/videos/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'queued' }),
+    });
+    toast(`Đã đưa Video #${id} về trạng thái Chờ đăng.`);
+    loadVideos();
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
+window.deleteVideoItem = async (id) => {
+  if (!confirm(`Xóa Video #${id} khỏi danh sách lịch? (Không xóa file gốc trên máy)`)) return;
+  try {
+    await api(`/api/videos/${id}`, { method: 'DELETE' });
+    toast(`Đã xóa Video #${id}.`);
+    loadVideos();
+    refreshStatus();
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
+document.getElementById('video-schedule-enabled')?.addEventListener('change', async () => {
+  try {
+    await api('/api/videos/config', {
+      method: 'PUT',
+      body: JSON.stringify(getVideoConfigPayload(false)),
+    });
+    toast(
+      document.getElementById('video-schedule-enabled').checked
+        ? 'Đã BẬT tự động đăng video theo lịch.'
+        : 'Đã TẮT tự động đăng video theo lịch.'
+    );
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+document.getElementById('btn-video-save-config')?.addEventListener('click', async () => {
+  try {
+    await api('/api/videos/config', {
+      method: 'PUT',
+      body: JSON.stringify(getVideoConfigPayload(false)),
+    });
+    toast('Đã lưu cấu hình lịch Video.');
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+document.getElementById('btn-video-recalc')?.addEventListener('click', async () => {
+  try {
+    const res = await api('/api/videos/config', {
+      method: 'PUT',
+      body: JSON.stringify(getVideoConfigPayload(true)),
+    });
+    toast(`Đã chia lại lịch (${res.slots}) cho ${res.recalculatedCount} video đang chờ.`);
+    loadVideos();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+document.getElementById('btn-video-scan-folder')?.addEventListener('click', async () => {
+  try {
+    const cfg = getVideoConfigPayload(false);
+    if (!cfg.folder) {
+      toast('Vui lòng nhập đường dẫn thư mục chứa video trước.');
+      return;
+    }
+    const res = await api('/api/videos/scan-folder', {
+      method: 'POST',
+      body: JSON.stringify({
+        folder_path: cfg.folder,
+        account_id: cfg.account_id,
+        slots: cfg.slots,
+        jitter_min: cfg.jitter_min,
+        post_tiktok: cfg.post_tiktok,
+        post_fb_profile: cfg.post_fb_profile,
+        fb_page_urls: cfg.fb_page_urls,
+        default_hashtags: cfg.default_hashtags,
+      }),
+    });
+    toast(`Đã nạp ${res.importedCount} video mới (bỏ qua ${res.skippedCount} trùng).`);
+    loadVideos();
+    refreshStatus();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+document.getElementById('btn-video-tiktok-login')?.addEventListener('click', async () => {
+  try {
+    const accountId = document.getElementById('video-account-id')?.value;
+    const res = await api('/api/videos/open-tiktok-login', {
+      method: 'POST',
+      body: JSON.stringify({ account_id: accountId }),
+    });
+    toast(
+      res.authState === 'logged_in'
+        ? 'TikTok đã đăng nhập sẵn trên Chrome này!'
+        : 'Đã mở TikTok Studio trên Chrome — hãy đăng nhập thủ công.'
+    );
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+document.querySelectorAll('#video-filter-pills .pill-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    videoStatusFilter = btn.dataset.videoStatus || 'queued';
+    document
+      .querySelectorAll('#video-filter-pills .pill-btn')
+      .forEach((b) => b.classList.toggle('active', b === btn));
+    loadVideos();
+  });
+});
