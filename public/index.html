@@ -21,7 +21,7 @@
         <button class="nav-btn active" data-tab="overview">Tổng quan</button>
         <button class="nav-btn" data-tab="posts">Kho bài & Duyệt đăng</button>
         <button class="nav-btn" data-tab="queue" id="nav-btn-queue">Hàng đợi / Đăng lại</button>
-        <button class="nav-btn" data-tab="videos" id="nav-btn-videos">🎬 Lịch Video (TikTok + FB)</button>
+        <button class="nav-btn" data-tab="videos" id="nav-btn-videos">🎬 Lịch Video (TT · FB · YT)</button>
         <button class="nav-btn" data-tab="publish">Cấu hình đăng bài</button>
         <button class="nav-btn" data-tab="accounts">Tài khoản Chrome</button>
         <button class="nav-btn" data-tab="sources">Nguồn & Đích đăng</button>
@@ -252,8 +252,8 @@
       <section id="tab-videos" class="tab-panel">
         <header class="page-header">
           <div>
-            <h1>🎬 Lịch Video (TikTok + Facebook Reels)</h1>
-            <p class="muted">Tự động đăng video mỗi ngày lên TikTok, Facebook Reels Trang cá nhân và Fanpage.</p>
+            <h1>🎬 Lịch Video (TikTok · Facebook Reels · YouTube Shorts)</h1>
+            <p class="muted">Tự động đăng video mỗi ngày lên TikTok, Facebook Reels (Trang cá nhân + Fanpage) và YouTube Shorts.</p>
           </div>
           <div class="header-actions">
             <label class="switch-label" style="margin-right:8px;">
@@ -261,6 +261,7 @@
               <span>Bật tự động đăng theo lịch (2 video/ngày)</span>
             </label>
             <button class="btn btn-secondary" id="btn-video-tiktok-login" type="button">🔐 Mở TikTok đăng nhập</button>
+            <button class="btn btn-secondary" id="btn-video-youtube-login" type="button">🔐 Mở YouTube đăng nhập</button>
             <button class="btn btn-primary" id="btn-video-scan-folder" type="button">📂 Nạp thư mục Video</button>
           </div>
         </header>
@@ -307,6 +308,7 @@
                 <div class="btn-row" style="gap:14px; margin-top:4px;">
                   <label class="switch-label"><input type="checkbox" id="video-post-tiktok" checked /><span>TikTok</span></label>
                   <label class="switch-label"><input type="checkbox" id="video-post-fb-profile" checked /><span>FB Reels (Trang cá nhân)</span></label>
+                  <label class="switch-label"><input type="checkbox" id="video-post-youtube" checked /><span>YouTube Shorts (Công khai)</span></label>
                 </div>
               </div>
               <div class="form-group">

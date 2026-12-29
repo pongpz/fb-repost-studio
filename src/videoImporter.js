@@ -78,6 +78,7 @@ function scanVideoFolder(folderPath, opts = {}) {
       sort_order: i + 1,
       post_tiktok: opts.postTiktok === false || opts.postTiktok === 0 ? 0 : 1,
       post_fb_profile: opts.postFbProfile === false || opts.postFbProfile === 0 ? 0 : 1,
+      post_youtube: opts.postYoutube === false || opts.postYoutube === 0 ? 0 : 1,
       fb_page_urls: Array.isArray(opts.fbPageUrls) ? opts.fbPageUrls : [],
       status: 'queued',
     });

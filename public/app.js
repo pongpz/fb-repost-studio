@@ -253,7 +253,7 @@ async function refreshStatus() {
     const navVideosBtn = document.getElementById('nav-btn-videos');
     if (navVideosBtn) {
       navVideosBtn.textContent =
-        s.queuedVideos > 0 ? `🎬 Lịch Video (${s.queuedVideos})` : '🎬 Lịch Video (TikTok + FB)';
+        s.queuedVideos > 0 ? `🎬 Lịch Video (${s.queuedVideos})` : '🎬 Lịch Video (TT · FB · YT)';
     }
     const qpQueued = document.getElementById('qpill-queued');
     const qpSuccess = document.getElementById('qpill-success');
@@ -2563,6 +2563,7 @@ function getVideoConfigPayload(recalculate = false) {
     jitter_min: Number(document.getElementById('video-jitter-min')?.value) || 0,
     post_tiktok: Boolean(document.getElementById('video-post-tiktok')?.checked),
     post_fb_profile: Boolean(document.getElementById('video-post-fb-profile')?.checked),
+    post_youtube: Boolean(document.getElementById('video-post-youtube')?.checked),
     fb_page_urls: pageUrls,
     folder: String(document.getElementById('video-folder-path')?.value || '').trim(),
     default_hashtags: String(document.getElementById('video-default-hashtags')?.value || '').trim(),
@@ -2605,6 +2606,8 @@ async function loadVideos() {
     if (ttEl) ttEl.checked = cfg.post_tiktok !== false;
     const fbEl = document.getElementById('video-post-fb-profile');
     if (fbEl) fbEl.checked = cfg.post_fb_profile !== false;
+    const ytEl = document.getElementById('video-post-youtube');
+    if (ytEl) ytEl.checked = cfg.post_youtube !== false;
 
     const pagesEl = document.getElementById('video-fb-page-urls');
     if (pagesEl) pagesEl.value = (cfg.fb_page_urls || []).join('\n');
@@ -2664,6 +2667,7 @@ function renderVideosList(items) {
               <span class="pill badge-muted">👤 ${esc(v.account_name || '')}</span>
               ${v.post_tiktok ? videoTargetPill('TikTok', v.tiktok_status) : ''}
               ${v.post_fb_profile ? videoTargetPill('FB Cá nhân', v.fb_profile_status) : ''}
+              ${v.post_youtube ? videoTargetPill('YouTube', v.youtube_status) : ''}
               ${pagesPill}
             </div>
             ${v.error_message ? `<div class="muted" style="color:#dc2626; font-size:12px; margin-bottom:6px;">⚠️ ${esc(v.error_message)}</div>` : ''}
@@ -2675,6 +2679,7 @@ function renderVideosList(items) {
               <div class="form-group" style="display:flex; align-items:flex-end; gap:12px;">
                 <label class="switch-label"><input type="checkbox" id="vid-tt-${v.id}" ${v.post_tiktok ? 'checked' : ''} /><span>TikTok</span></label>
                 <label class="switch-label"><input type="checkbox" id="vid-fb-${v.id}" ${v.post_fb_profile ? 'checked' : ''} /><span>FB Reels</span></label>
+                <label class="switch-label"><input type="checkbox" id="vid-yt-${v.id}" ${v.post_youtube ? 'checked' : ''} /><span>YouTube</span></label>
               </div>
             </div>
             <textarea class="textarea" id="vid-cap-${v.id}" rows="3" style="margin-bottom:8px;">${esc(v.caption || '')}</textarea>
@@ -2703,6 +2708,7 @@ window.saveVideoItem = async (id) => {
         scheduled_at: scheduledAt,
         post_tiktok: Boolean(document.getElementById(`vid-tt-${id}`)?.checked),
         post_fb_profile: Boolean(document.getElementById(`vid-fb-${id}`)?.checked),
+        post_youtube: Boolean(document.getElementById(`vid-yt-${id}`)?.checked),
       }),
     });
     toast(`Đã lưu Video #${id}.`);
@@ -2807,6 +2813,7 @@ document.getElementById('btn-video-scan-folder')?.addEventListener('click', asyn
         jitter_min: cfg.jitter_min,
         post_tiktok: cfg.post_tiktok,
         post_fb_profile: cfg.post_fb_profile,
+        post_youtube: cfg.post_youtube,
         fb_page_urls: cfg.fb_page_urls,
         default_hashtags: cfg.default_hashtags,
       }),
@@ -2830,6 +2837,23 @@ document.getElementById('btn-video-tiktok-login')?.addEventListener('click', asy
       res.authState === 'logged_in'
         ? 'TikTok đã đăng nhập sẵn trên Chrome này!'
         : 'Đã mở TikTok Studio trên Chrome — hãy đăng nhập thủ công.'
+    );
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+document.getElementById('btn-video-youtube-login')?.addEventListener('click', async () => {
+  try {
+    const accountId = document.getElementById('video-account-id')?.value;
+    const res = await api('/api/videos/open-youtube-login', {
+      method: 'POST',
+      body: JSON.stringify({ account_id: accountId }),
+    });
+    toast(
+      res.authState === 'logged_in'
+        ? 'YouTube Studio đã đăng nhập sẵn trên Chrome này!'
+        : 'Đã mở YouTube Studio trên Chrome — hãy đăng nhập thủ công.'
     );
   } catch (err) {
     toast(err.message);

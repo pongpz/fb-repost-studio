@@ -920,6 +920,39 @@ async function runTests() {
     });
     assert.strictEqual(fbDry.ok, true);
     assert.strictEqual(fbDry.dryRun, true);
+
+    const ytMetaShort = videoPoster.buildYouTubeMeta('Đất đẹp Phước Hải 100m2\nGiá 1 tỷ 5');
+    assert.ok(ytMetaShort.title.includes('#Shorts'));
+    assert.ok(ytMetaShort.title.length <= 100);
+    assert.ok(ytMetaShort.description.includes('#Shorts'));
+
+    const ytMetaLong = videoPoster.buildYouTubeMeta('A'.repeat(120));
+    assert.ok(ytMetaLong.title.length <= 100);
+    assert.ok(ytMetaLong.title.endsWith('#Shorts'));
+
+    await vPage.setContent('<html><body><div id="create-channel-button">Create channel</div></body></html>');
+    assert.strictEqual(await videoPoster.detectYouTubeAuthState(vPage), 'no_channel');
+
+    await vPage.setContent(`
+      <html><body>
+        <input type="file" name="Filedata" />
+        <div id="title-textarea"><div id="textbox" contenteditable="true" style="width:300px;height:40px;border:1px solid #ccc;"></div></div>
+        <div id="description-textarea"><div id="textbox" contenteditable="true" style="width:300px;height:80px;border:1px solid #ccc;"></div></div>
+        <tp-yt-paper-radio-button name="VIDEO_MADE_FOR_KIDS_NOT_MFK">No</tp-yt-paper-radio-button>
+        <tp-yt-paper-radio-button name="PUBLIC">Public</tp-yt-paper-radio-button>
+        <button id="done-button">Publish</button>
+      </body></html>
+    `);
+    assert.strictEqual(await videoPoster.detectYouTubeAuthState(vPage), 'logged_in');
+    const ytDry = await videoPoster.publishToYouTube(vPage, {
+      filePath: dummyMp4,
+      caption: 'Bán đất Phước Hải 100m2\nGiá 1 tỷ 5',
+      speed: 'fast',
+      dryRun: true,
+      skipNavigate: true,
+    });
+    assert.strictEqual(ytDry.ok, true);
+    assert.strictEqual(ytDry.dryRun, true);
   } finally {
     await vidBrowser.close();
   }

@@ -1133,6 +1133,7 @@ function createApp() {
         jitter_min: Number(settings.video_schedule_jitter_min) || 0,
         post_tiktok: settings.video_schedule_post_tiktok !== '0',
         post_fb_profile: settings.video_schedule_post_fb_profile !== '0',
+        post_youtube: settings.video_schedule_post_youtube !== '0',
         fb_page_urls: db.safeJsonParse(settings.video_schedule_post_fb_pages_json || '[]', []),
         folder: settings.video_schedule_folder || '',
         default_hashtags: settings.video_schedule_default_hashtags || '',
@@ -1157,6 +1158,7 @@ function createApp() {
         video_schedule_jitter_min: String(Math.max(0, Math.min(30, Number(b.jitter_min) || 0))),
         video_schedule_post_tiktok: b.post_tiktok === false ? '0' : '1',
         video_schedule_post_fb_profile: b.post_fb_profile === false ? '0' : '1',
+        video_schedule_post_youtube: b.post_youtube === false ? '0' : '1',
         video_schedule_post_fb_pages_json: JSON.stringify(fbPageUrls),
         video_schedule_folder: String(b.folder || '').trim(),
         video_schedule_default_hashtags: String(b.default_hashtags || '').trim(),
@@ -1186,6 +1188,7 @@ function createApp() {
       const jitterMin = Number(b.jitter_min ?? settings.video_schedule_jitter_min) || 0;
       const postTiktok = b.post_tiktok !== undefined ? Boolean(b.post_tiktok) : settings.video_schedule_post_tiktok !== '0';
       const postFbProfile = b.post_fb_profile !== undefined ? Boolean(b.post_fb_profile) : settings.video_schedule_post_fb_profile !== '0';
+      const postYoutube = b.post_youtube !== undefined ? Boolean(b.post_youtube) : settings.video_schedule_post_youtube !== '0';
       const fbPageUrls = Array.isArray(b.fb_page_urls)
         ? b.fb_page_urls
         : db.safeJsonParse(settings.video_schedule_post_fb_pages_json || '[]', []);
@@ -1195,6 +1198,7 @@ function createApp() {
         accountId,
         postTiktok,
         postFbProfile,
+        postYoutube,
         fbPageUrls,
         defaultHashtags,
         slots,
@@ -1226,6 +1230,7 @@ function createApp() {
         file_size: fs.statSync(filePath).size || 0,
         post_tiktok: b.post_tiktok === false ? 0 : 1,
         post_fb_profile: b.post_fb_profile === false ? 0 : 1,
+        post_youtube: b.post_youtube === false ? 0 : 1,
         fb_page_urls: Array.isArray(b.fb_page_urls) ? b.fb_page_urls : [],
       });
       db.assignVideoScheduleSlots({
@@ -1251,6 +1256,7 @@ function createApp() {
       if (b.scheduled_at !== undefined) patch.scheduled_at = String(b.scheduled_at);
       if (b.post_tiktok !== undefined) patch.post_tiktok = b.post_tiktok ? 1 : 0;
       if (b.post_fb_profile !== undefined) patch.post_fb_profile = b.post_fb_profile ? 1 : 0;
+      if (b.post_youtube !== undefined) patch.post_youtube = b.post_youtube ? 1 : 0;
       if (Array.isArray(b.fb_page_urls)) patch.fb_page_urls = b.fb_page_urls;
       if (b.status !== undefined) {
         patch.status = String(b.status);
@@ -1258,6 +1264,7 @@ function createApp() {
           patch.error_message = '';
           if (item.tiktok_status === 'failed' || item.tiktok_status === 'paused_auth') patch.tiktok_status = 'pending';
           if (item.fb_profile_status === 'failed' || item.fb_profile_status === 'paused_auth') patch.fb_profile_status = 'pending';
+          if (item.youtube_status === 'failed' || item.youtube_status === 'paused_auth') patch.youtube_status = 'pending';
         }
       }
       res.json(db.updateVideoItem(id, patch));
@@ -1307,6 +1314,17 @@ function createApp() {
       const settings = db.getAllSettings();
       const accountId = Number(req.body?.account_id || settings.video_schedule_account_id) || db.listAccounts()[0]?.id;
       const result = await videoPoster.openTikTokLogin(accountId);
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/videos/open-youtube-login', async (req, res) => {
+    try {
+      const settings = db.getAllSettings();
+      const accountId = Number(req.body?.account_id || settings.video_schedule_account_id) || db.listAccounts()[0]?.id;
+      const result = await videoPoster.openYouTubeLogin(accountId);
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });

@@ -63,6 +63,7 @@ const DEFAULT_SETTINGS = {
   video_schedule_jitter_min: '0',
   video_schedule_post_tiktok: '1',
   video_schedule_post_fb_profile: '1',
+  video_schedule_post_youtube: '1',
   video_schedule_post_fb_pages_json: '[]',
   video_schedule_folder: '',
   video_schedule_default_hashtags: '#phuochai #bdsphuochai #datnenbariavungtau #batdongsan',
@@ -209,11 +210,13 @@ function initDb(customDbPath = null) {
       sort_order INTEGER NOT NULL DEFAULT 0,
       post_tiktok INTEGER NOT NULL DEFAULT 1,
       post_fb_profile INTEGER NOT NULL DEFAULT 1,
+      post_youtube INTEGER NOT NULL DEFAULT 1,
       fb_page_urls_json TEXT NOT NULL DEFAULT '[]',
       scheduled_at TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'queued',
       tiktok_status TEXT NOT NULL DEFAULT 'pending',
       fb_profile_status TEXT NOT NULL DEFAULT 'pending',
+      youtube_status TEXT NOT NULL DEFAULT 'pending',
       fb_pages_status_json TEXT NOT NULL DEFAULT '{}',
       error_message TEXT NOT NULL DEFAULT '',
       posted_at TEXT DEFAULT '',
@@ -256,6 +259,8 @@ function initDb(customDbPath = null) {
     "ALTER TABLE posts ADD COLUMN search_text TEXT DEFAULT ''",
     "ALTER TABLE accounts ADD COLUMN groups_json TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE accounts ADD COLUMN groups_scanned_at TEXT DEFAULT ''",
+    "ALTER TABLE video_items ADD COLUMN post_youtube INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE video_items ADD COLUMN youtube_status TEXT NOT NULL DEFAULT 'pending'",
   ];
   for (const sql of alterStmts) {
     try {
@@ -1430,10 +1435,10 @@ function createVideoItem(data) {
     .prepare(
       `INSERT INTO video_items (
          account_id, title, caption, file_path, file_name, file_size, sort_order,
-         post_tiktok, post_fb_profile, fb_page_urls_json, scheduled_at,
-         status, tiktok_status, fb_profile_status, fb_pages_status_json,
+         post_tiktok, post_fb_profile, post_youtube, fb_page_urls_json, scheduled_at,
+         status, tiktok_status, fb_profile_status, youtube_status, fb_pages_status_json,
          error_message, posted_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       Number(data.account_id),
@@ -1445,11 +1450,13 @@ function createVideoItem(data) {
       Number(data.sort_order) || 0,
       data.post_tiktok === 0 || data.post_tiktok === false ? 0 : 1,
       data.post_fb_profile === 0 || data.post_fb_profile === false ? 0 : 1,
+      data.post_youtube === 0 || data.post_youtube === false ? 0 : 1,
       pageUrlsJson,
       data.scheduled_at || '',
       data.status || 'queued',
       data.tiktok_status || 'pending',
       data.fb_profile_status || 'pending',
+      data.youtube_status || 'pending',
       data.fb_pages_status_json || '{}',
       data.error_message || '',
       data.posted_at || '',
@@ -1470,11 +1477,13 @@ function updateVideoItem(id, patch) {
     'sort_order',
     'post_tiktok',
     'post_fb_profile',
+    'post_youtube',
     'fb_page_urls_json',
     'scheduled_at',
     'status',
     'tiktok_status',
     'fb_profile_status',
+    'youtube_status',
     'fb_pages_status_json',
     'error_message',
     'posted_at',

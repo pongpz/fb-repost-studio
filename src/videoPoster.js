@@ -360,6 +360,261 @@ async function publishToFacebookReels(
   return { ok: true, message: 'Đã đăng Facebook Reels thành công.' };
 }
 
+function buildYouTubeMeta(caption = '', fallbackTitle = '') {
+  const raw = String(caption || '').trim();
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
+  let titleBase = lines[0] || String(fallbackTitle || '').trim() || 'Video Bất Động Sản';
+  if (!/#shorts\b/i.test(titleBase)) {
+    if (titleBase.length > 92) {
+      titleBase = titleBase.slice(0, 92).trimEnd();
+    }
+    titleBase = `${titleBase} #Shorts`;
+  } else if (titleBase.length > 100) {
+    titleBase = titleBase.slice(0, 100).trimEnd();
+  }
+
+  let description = raw || titleBase;
+  if (!/#shorts\b/i.test(description)) {
+    description = `${description}\n\n#Shorts`;
+  }
+  if (description.length > 4900) {
+    description = description.slice(0, 4900);
+  }
+  return { title: titleBase, description };
+}
+
+async function detectYouTubeAuthState(page) {
+  const url = page.url() || '';
+  if (/accounts\.google\.com|\/signin|ServiceLogin/i.test(url)) {
+    return 'not_logged_in';
+  }
+  return await page
+    .evaluate(() => {
+      const captchaEl = document.querySelector(
+        'iframe[src*="recaptcha"], #captchaimg, [id*="captcha"]'
+      );
+      if (captchaEl) {
+        const st = window.getComputedStyle(captchaEl);
+        if (st.display !== 'none' && st.visibility !== 'hidden') {
+          return 'captcha';
+        }
+      }
+      const bodyText = (document.body?.innerText || '').trim();
+      if (/verify it.?s you|xác minh danh tính|enter the characters|nhập các ký tự/i.test(bodyText)) {
+        return 'captcha';
+      }
+      if (document.querySelector('#create-channel-button')) {
+        return 'no_channel';
+      }
+      return 'logged_in';
+    })
+    .catch(() => 'logged_in');
+}
+
+async function openYouTubeLogin(accountId) {
+  const account = db.getAccountById(Number(accountId));
+  if (!account) {
+    throw new Error('Không tìm thấy tài khoản Chrome.');
+  }
+  return await browserManager.withAccountLock(account.id, async () => {
+    const context = await browserManager.launchContextForAccount(account, { headless: false });
+    const page = await browserManager.getOrCreatePage(context);
+    await browserManager.bringPageToFront(page).catch(() => {});
+    await page.goto('https://studio.youtube.com/', {
+      waitUntil: 'domcontentloaded',
+      timeout: 35000,
+    });
+    await human.randomDelay(2000, 3000);
+    const authState = await detectYouTubeAuthState(page);
+    db.addLog(
+      'info',
+      'video',
+      `Đã mở YouTube Studio trên Chrome "${account.name}" (trạng thái: ${authState}). Nếu chưa đăng nhập, hãy đăng nhập thủ công trên cửa sổ Chrome.`
+    );
+    return { ok: true, authState };
+  });
+}
+
+async function publishToYouTube(
+  page,
+  {
+    filePath,
+    caption = '',
+    title = '',
+    visibility = 'PUBLIC',
+    speed = 'normal',
+    dryRun = false,
+    isCancelled = null,
+    skipNavigate = false,
+  } = {}
+) {
+  if (!skipNavigate) {
+    await page.goto('https://studio.youtube.com/', {
+      waitUntil: 'domcontentloaded',
+      timeout: 45000,
+    });
+    await human.randomDelay(2500, 3500);
+    const authState = await detectYouTubeAuthState(page);
+    if (authState !== 'logged_in') {
+      const msg =
+        authState === 'no_channel'
+          ? 'Tài khoản Google này chưa tạo kênh YouTube. Vui lòng bấm "Tạo kênh" trên Chrome.'
+          : authState === 'captcha'
+          ? 'Google/YouTube yêu cầu xác minh danh tính. Vui lòng xử lý thủ công trên Chrome.'
+          : 'YouTube Studio chưa đăng nhập trên Chrome này. Hãy bấm "Mở YouTube đăng nhập" rồi đăng nhập thủ công.';
+      return { ok: false, status: 'paused_auth', authState, message: msg };
+    }
+
+    const uploadIcon = page
+      .locator(
+        '#upload-icon, ytcp-icon-button#upload-icon, button[aria-label="Tải video lên"], button[aria-label="Upload videos"]'
+      )
+      .first();
+    if (await uploadIcon.isVisible().catch(() => false)) {
+      await human.humanClick(page, uploadIcon, { speed });
+      await human.randomDelay(1000, 1800);
+    } else {
+      const createBtn = page.locator('#create-icon, ytcp-button#create-icon').first();
+      if (await createBtn.isVisible().catch(() => false)) {
+        await human.humanClick(page, createBtn, { speed });
+        await human.randomDelay(600, 1000);
+        const uploadItem = page
+          .locator(
+            'tp-yt-paper-item:has-text("Tải video lên"), tp-yt-paper-item:has-text("Upload videos"), #text-item-0'
+          )
+          .first();
+        await uploadItem.waitFor({ state: 'visible', timeout: 8000 });
+        await human.humanClick(page, uploadItem, { speed });
+        await human.randomDelay(1000, 1800);
+      }
+    }
+  }
+
+  const fileInput = page
+    .locator('input[type="file"][name="Filedata"], input[type="file"]')
+    .first();
+  await fileInput.waitFor({ state: 'attached', timeout: 15000 });
+  await fileInput.setInputFiles(filePath);
+
+  const titleBox = page
+    .locator(
+      '#title-textarea #textbox, ytcp-social-suggestions-textbox#title-textarea #textbox, div#textbox[contenteditable="true"]'
+    )
+    .first();
+
+  const waitStart = Date.now();
+  let ready = false;
+  while (Date.now() - waitStart < 60000) {
+    if (isCancelled && isCancelled()) {
+      return { ok: false, status: 'cancelled', message: 'Đã hủy tác vụ.' };
+    }
+    const midAuth = await detectYouTubeAuthState(page);
+    if (midAuth !== 'logged_in') {
+      return {
+        ok: false,
+        status: 'paused_auth',
+        authState: midAuth,
+        message: 'YouTube yêu cầu xác minh trong lúc tải video.',
+      };
+    }
+    if (await titleBox.isVisible().catch(() => false)) {
+      ready = true;
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  if (!ready) {
+    throw new Error('Quá thời gian chờ khung nhập Tiêu đề trên YouTube Studio.');
+  }
+
+  const meta = buildYouTubeMeta(caption, title);
+  const selectAllKey = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
+
+  await human.humanClick(page, titleBox, { speed });
+  await page.keyboard.press(selectAllKey).catch(() => {});
+  await page.keyboard.press('Backspace').catch(() => {});
+  await human.randomDelay(200, 400);
+  await human.humanType(page, meta.title, speed);
+  await human.randomDelay(400, 800);
+
+  const descBox = page
+    .locator(
+      '#description-textarea #textbox, ytcp-social-suggestions-textbox#description-textarea #textbox'
+    )
+    .first();
+  const effectiveDescBox = (await descBox.isVisible().catch(() => false))
+    ? descBox
+    : page.locator('div#textbox[contenteditable="true"]').nth(1);
+  if (await effectiveDescBox.isVisible().catch(() => false)) {
+    await human.humanClick(page, effectiveDescBox, { speed });
+    await page.keyboard.press(selectAllKey).catch(() => {});
+    await page.keyboard.press('Backspace').catch(() => {});
+    await human.randomDelay(200, 400);
+    await human.humanType(page, meta.description, speed);
+    await human.randomDelay(400, 800);
+  }
+
+  const notKidsRadio = page
+    .locator(
+      'tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"], tp-yt-paper-radio-button[name="NOT_MADE_FOR_KIDS"], tp-yt-paper-radio-button:has-text("Không, đây không phải"), tp-yt-paper-radio-button:has-text("No, it\'s not made for kids")'
+    )
+    .first();
+  if (await notKidsRadio.isVisible().catch(() => false)) {
+    await notKidsRadio.scrollIntoViewIfNeeded().catch(() => {});
+    await human.humanClick(page, notKidsRadio, { speed });
+    await human.randomDelay(400, 700);
+  }
+
+  const visRadioSelector =
+    visibility === 'UNLISTED'
+      ? 'tp-yt-paper-radio-button[name="UNLISTED"], tp-yt-paper-radio-button:has-text("Không công khai"), tp-yt-paper-radio-button:has-text("Unlisted")'
+      : 'tp-yt-paper-radio-button[name="PUBLIC"], tp-yt-paper-radio-button:has-text("Công khai"), tp-yt-paper-radio-button:has-text("Public")';
+
+  for (let step = 0; step < 3; step++) {
+    if (await page.locator(visRadioSelector).first().isVisible().catch(() => false)) {
+      break;
+    }
+    const nextBtn = page.locator('#next-button').first();
+    if (!(await nextBtn.isVisible().catch(() => false))) break;
+    await human.humanClick(page, nextBtn, { speed });
+    await human.randomDelay(800, 1400);
+  }
+
+  const visRadio = page.locator(visRadioSelector).first();
+  if (await visRadio.isVisible().catch(() => false)) {
+    await visRadio.scrollIntoViewIfNeeded().catch(() => {});
+    await human.humanClick(page, visRadio, { speed });
+    await human.randomDelay(400, 700);
+  }
+
+  if (dryRun) {
+    return { ok: true, dryRun: true, message: 'Đã điền thử YouTube Shorts (chưa bấm Xuất bản).' };
+  }
+
+  const doneBtn = page.locator('#done-button').first();
+  await doneBtn.waitFor({ state: 'visible', timeout: 20000 });
+  const doneWait = Date.now();
+  while (Date.now() - doneWait < 90000) {
+    if (isCancelled && isCancelled()) {
+      return { ok: false, status: 'cancelled', message: 'Đã hủy tác vụ.' };
+    }
+    const disabled = await doneBtn
+      .evaluate((el) => Boolean(el.disabled) || el.getAttribute('aria-disabled') === 'true')
+      .catch(() => true);
+    if (!disabled) break;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+
+  await human.humanClick(page, doneBtn, { speed });
+  await page.locator('ytcp-video-share-dialog').first().waitFor({ state: 'visible', timeout: 30000 }).catch(() => {});
+  await human.randomDelay(1800, 2600);
+
+  return { ok: true, message: 'Đã xuất bản YouTube Shorts thành công.' };
+}
+
 async function executeVideoItem(
   videoId,
   { dryRun = false, isCancelled = null, onProgress = null } = {}
@@ -393,6 +648,7 @@ async function executeVideoItem(
 
       let fbProfileStatus = item.fb_profile_status || 'pending';
       let tiktokStatus = item.tiktok_status || 'pending';
+      let youtubeStatus = item.youtube_status || 'pending';
       const pagesStatus = { ...(item.fb_pages_status || {}) };
       const errors = [];
 
@@ -484,6 +740,35 @@ async function executeVideoItem(
         }
       }
 
+      // 4. YouTube Shorts
+      if (!hitAuthPause && item.post_youtube && youtubeStatus !== 'success') {
+        if (onProgress) onProgress(`🎬 Video #${item.id}: Đang đăng lên YouTube Shorts...`);
+        try {
+          const res = await publishToYouTube(page, {
+            filePath: item.file_path,
+            caption: safeCaption,
+            title: item.title || '',
+            visibility: 'PUBLIC',
+            speed,
+            dryRun,
+            isCancelled,
+          });
+          if (res.status === 'paused_auth') {
+            hitAuthPause = true;
+            youtubeStatus = 'paused_auth';
+            errors.push(res.message);
+          } else if (res.ok && !dryRun) {
+            youtubeStatus = 'success';
+          }
+        } catch (err) {
+          youtubeStatus = 'failed';
+          errors.push(`YouTube: ${err.message}`);
+        }
+        if (!dryRun) {
+          db.updateVideoItem(item.id, { youtube_status: youtubeStatus });
+        }
+      }
+
       if (dryRun) {
         return { ok: true, dryRun: true, message: `Đã điền thử Video #${item.id}.` };
       }
@@ -494,6 +779,7 @@ async function executeVideoItem(
         targetsDone.push(pagesStatus[pageUrl] || 'pending');
       }
       if (item.post_tiktok) targetsDone.push(tiktokStatus);
+      if (item.post_youtube) targetsDone.push(youtubeStatus);
 
       const allSuccess = targetsDone.length > 0 && targetsDone.every((s) => s === 'success');
       const anySuccess = targetsDone.some((s) => s === 'success');
@@ -509,6 +795,7 @@ async function executeVideoItem(
         status: finalStatus,
         tiktok_status: tiktokStatus,
         fb_profile_status: fbProfileStatus,
+        youtube_status: youtubeStatus,
         fb_pages_status: pagesStatus,
         error_message: errors.join(' | '),
         posted_at: allSuccess ? new Date().toISOString() : item.posted_at || '',
@@ -548,5 +835,9 @@ module.exports = {
   openTikTokLogin,
   publishToTikTok,
   publishToFacebookReels,
+  buildYouTubeMeta,
+  detectYouTubeAuthState,
+  openYouTubeLogin,
+  publishToYouTube,
   executeVideoItem,
 };
