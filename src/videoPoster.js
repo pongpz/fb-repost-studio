@@ -80,11 +80,127 @@ async function findFileInputAcrossFrames(page) {
   return null;
 }
 
+async function applyTikTokCover(page, thumbnailPath, speed = 'normal') {
+  if (!thumbnailPath || !fs.existsSync(thumbnailPath)) return;
+  try {
+    const editBtn = page
+      .locator(
+        '[data-e2e="edit_cover_button"], button:has-text("Chỉnh sửa ảnh bìa"), button:has-text("Edit cover"), div[role="button"]:has-text("Chỉnh sửa ảnh bìa"), div[role="button"]:has-text("Edit cover")'
+      )
+      .first();
+    if (!(await editBtn.isVisible().catch(() => false))) {
+      db.addLog('warn', 'video', 'TikTok: Không thấy nút "Chỉnh sửa ảnh bìa", bỏ qua gắn thumbnail.');
+      return;
+    }
+    await human.humanClick(page, editBtn, { speed });
+    await human.randomDelay(900, 1400);
+
+    const uploadTab = page
+      .locator(
+        'button:has-text("Tải ảnh bìa lên"), button:has-text("Upload cover"), div[role="tab"]:has-text("Tải ảnh bìa lên"), div[role="tab"]:has-text("Upload cover")'
+      )
+      .first();
+    if (await uploadTab.isVisible().catch(() => false)) {
+      await human.humanClick(page, uploadTab, { speed });
+      await human.randomDelay(600, 1000);
+    }
+
+    const imgInput = page.locator('input[type="file"][accept*="image"]').first();
+    if ((await imgInput.count().catch(() => 0)) > 0) {
+      await imgInput.setInputFiles(thumbnailPath);
+      await human.randomDelay(1400, 2000);
+      const confirmBtn = page
+        .locator(
+          'div[role="dialog"] button:has-text("Xác nhận"), div[role="dialog"] button:has-text("Confirm"), div[role="dialog"] button:has-text("Lưu"), div[role="dialog"] button:has-text("Save")'
+        )
+        .first();
+      if (await confirmBtn.isVisible().catch(() => false)) {
+        await human.humanClick(page, confirmBtn, { speed });
+        await human.randomDelay(800, 1200);
+      }
+      db.addLog('info', 'video', 'TikTok: Đã gắn ảnh bìa (Cover) thành công.');
+    }
+  } catch (err) {
+    db.addLog('warn', 'video', `TikTok: Không gắn được ảnh bìa (${err.message}), tiếp tục đăng video.`);
+  }
+}
+
+async function applyFacebookReelsThumbnail(page, thumbnailPath, speed = 'normal') {
+  if (!thumbnailPath || !fs.existsSync(thumbnailPath)) return;
+  try {
+    const editBtn = page
+      .locator(
+        'div[role="button"]:has-text("Chỉnh sửa ảnh bìa"), div[role="button"]:has-text("Edit thumbnail"), div[role="button"]:has-text("Thay đổi ảnh bìa"), div[role="button"]:has-text("Change thumbnail")'
+      )
+      .first();
+    if (!(await editBtn.isVisible().catch(() => false))) {
+      db.addLog('warn', 'video', 'FB Reels: Không thấy nút "Chỉnh sửa ảnh bìa", bỏ qua gắn thumbnail.');
+      return;
+    }
+    await human.humanClick(page, editBtn, { speed });
+    await human.randomDelay(900, 1400);
+
+    const uploadTab = page
+      .locator(
+        'div[role="button"]:has-text("Tải ảnh lên"), div[role="button"]:has-text("Upload image"), span:text-is("Tải ảnh lên"), span:text-is("Upload image")'
+      )
+      .first();
+    if (await uploadTab.isVisible().catch(() => false)) {
+      await human.humanClick(page, uploadTab, { speed });
+      await human.randomDelay(600, 1000);
+    }
+
+    const imgInput = page.locator('input[type="file"][accept*="image"]').first();
+    if ((await imgInput.count().catch(() => 0)) > 0) {
+      await imgInput.setInputFiles(thumbnailPath);
+      await human.randomDelay(1400, 2000);
+      const saveBtn = page
+        .locator(
+          'div[role="dialog"] div[role="button"]:has-text("Lưu"), div[role="dialog"] div[role="button"]:has-text("Save")'
+        )
+        .first();
+      if (await saveBtn.isVisible().catch(() => false)) {
+        await human.humanClick(page, saveBtn, { speed });
+        await human.randomDelay(800, 1200);
+      }
+      db.addLog('info', 'video', 'FB Reels: Đã gắn ảnh bìa thành công.');
+    }
+  } catch (err) {
+    db.addLog('warn', 'video', `FB Reels: Không gắn được ảnh bìa (${err.message}), tiếp tục đăng video.`);
+  }
+}
+
+async function applyYouTubeThumbnail(page, thumbnailPath) {
+  if (!thumbnailPath || !fs.existsSync(thumbnailPath)) return;
+  try {
+    const thumbInput = page
+      .locator(
+        'input#file-loader[type="file"], ytcp-video-thumbnail-with-info input[type="file"], input[type="file"][accept*="image"]'
+      )
+      .first();
+    if ((await thumbInput.count().catch(() => 0)) === 0) {
+      db.addLog('info', 'video', 'YouTube Studio: Không hiển thị ô tải thumbnail (bình thường với Shorts dọc trên Web).');
+      return;
+    }
+    const disabled = await thumbInput.evaluate((el) => Boolean(el.disabled)).catch(() => false);
+    if (disabled) {
+      db.addLog('info', 'video', 'YouTube Studio: Ô tải thumbnail đang khóa (Shorts dọc), bỏ qua.');
+      return;
+    }
+    await thumbInput.setInputFiles(thumbnailPath);
+    await human.randomDelay(1000, 1600);
+    db.addLog('info', 'video', 'YouTube Studio: Đã tải ảnh thumbnail lên.');
+  } catch (err) {
+    db.addLog('warn', 'video', `YouTube Studio: Không gắn được thumbnail (${err.message}), tiếp tục đăng video.`);
+  }
+}
+
 async function publishToTikTok(
   page,
   {
     filePath,
     caption = '',
+    thumbnailPath = '',
     speed = 'normal',
     dryRun = false,
     isCancelled = null,
@@ -155,6 +271,10 @@ async function publishToTikTok(
     await human.randomDelay(250, 500);
     await human.humanType(page, caption, speed);
     await human.randomDelay(600, 1200);
+  }
+
+  if (thumbnailPath) {
+    await applyTikTokCover(page, thumbnailPath, speed);
   }
 
   if (dryRun) {
@@ -242,6 +362,7 @@ async function publishToFacebookReels(
   {
     filePath,
     caption = '',
+    thumbnailPath = '',
     targetUrl = '',
     isPage = false,
     speed = 'normal',
@@ -333,6 +454,10 @@ async function publishToFacebookReels(
       await human.humanType(page, caption, speed);
       await human.randomDelay(600, 1200);
     }
+  }
+
+  if (thumbnailPath) {
+    await applyFacebookReelsThumbnail(page, thumbnailPath, speed);
   }
 
   if (dryRun) {
@@ -444,6 +569,7 @@ async function publishToYouTube(
     filePath,
     caption = '',
     title = '',
+    thumbnailPath = '',
     visibility = 'PUBLIC',
     speed = 'normal',
     dryRun = false,
@@ -557,6 +683,10 @@ async function publishToYouTube(
     await human.randomDelay(400, 800);
   }
 
+  if (thumbnailPath) {
+    await applyYouTubeThumbnail(page, thumbnailPath);
+  }
+
   const notKidsRadio = page
     .locator(
       'tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"], tp-yt-paper-radio-button[name="NOT_MADE_FOR_KIDS"], tp-yt-paper-radio-button:has-text("Không, đây không phải"), tp-yt-paper-radio-button:has-text("No, it\'s not made for kids")'
@@ -638,6 +768,8 @@ async function executeVideoItem(
   const settings = db.getAllSettings();
   const speed = settings.mouse_speed || 'normal';
   const safeCaption = rewriter.sanitizeForeignPhones(item.caption || '', settings).text;
+  const validThumb =
+    item.thumbnail_path && fs.existsSync(item.thumbnail_path) ? item.thumbnail_path : '';
 
   return await browserManager.withAccountLock(account.id, async () => {
     let hitAuthPause = false;
@@ -659,6 +791,7 @@ async function executeVideoItem(
           const res = await publishToFacebookReels(page, {
             filePath: item.file_path,
             caption: safeCaption,
+            thumbnailPath: validThumb,
             isPage: false,
             speed,
             dryRun,
@@ -689,6 +822,7 @@ async function executeVideoItem(
             const res = await publishToFacebookReels(page, {
               filePath: item.file_path,
               caption: safeCaption,
+              thumbnailPath: validThumb,
               targetUrl: pageUrl,
               isPage: true,
               speed,
@@ -720,6 +854,7 @@ async function executeVideoItem(
           const res = await publishToTikTok(page, {
             filePath: item.file_path,
             caption: safeCaption,
+            thumbnailPath: validThumb,
             speed,
             dryRun,
             isCancelled,
@@ -748,6 +883,7 @@ async function executeVideoItem(
             filePath: item.file_path,
             caption: safeCaption,
             title: item.title || '',
+            thumbnailPath: validThumb,
             visibility: 'PUBLIC',
             speed,
             dryRun,

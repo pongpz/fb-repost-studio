@@ -834,6 +834,7 @@ async function runTests() {
   const tmpVidDir = path.join(os.tmpdir(), `fb_video_dir_${Date.now()}`);
   fs.mkdirSync(tmpVidDir, { recursive: true });
   fs.writeFileSync(path.join(tmpVidDir, 'vid_1.mp4'), 'dummy mp4 1');
+  fs.writeFileSync(path.join(tmpVidDir, 'vid_1.jpg'), 'dummy jpg 1');
   fs.writeFileSync(path.join(tmpVidDir, 'vid_1.txt'), 'Lô đất đẹp Phước Hải #bds');
   fs.writeFileSync(path.join(tmpVidDir, 'vid_2.mp4'), 'dummy mp4 2');
   fs.writeFileSync(path.join(tmpVidDir, 'vid_3.mov'), 'dummy mov 3');
@@ -853,6 +854,8 @@ async function runTests() {
   assert.strictEqual(scan1.importedCount, 3);
   assert.strictEqual(scan1.skippedCount, 0);
   assert.strictEqual(scan1.items[0].caption, 'Lô đất đẹp Phước Hải #bds');
+  assert.ok(scan1.items[0].thumbnail_path.endsWith('vid_1.jpg'));
+  assert.strictEqual(scan1.items[0].has_thumbnail, true);
   assert.ok(scan1.items[1].caption.includes('#phuochai'));
 
   const vd0 = new Date(scan1.items[0].scheduled_at);
@@ -886,10 +889,13 @@ async function runTests() {
     assert.strictEqual(await videoPoster.detectTikTokAuthState(vPage), 'not_logged_in');
 
     const dummyMp4 = path.join(tmpVidDir, 'vid_1.mp4');
+    const dummyThumb = path.join(tmpVidDir, 'vid_1.jpg');
     await vPage.setContent(`
       <html><body>
         <input type="file" />
         <div class="public-DraftEditor-content" contenteditable="true" style="width:300px;height:80px;border:1px solid #ccc;"></div>
+        <button data-e2e="edit_cover_button">Chỉnh sửa ảnh bìa</button>
+        <input type="file" accept="image/*" id="tt-cover-up" />
         <button data-e2e="post_video_button">Đăng</button>
       </body></html>
     `);
@@ -897,29 +903,35 @@ async function runTests() {
     const ttDry = await videoPoster.publishToTikTok(vPage, {
       filePath: dummyMp4,
       caption: 'Test TikTok caption #bds',
+      thumbnailPath: dummyThumb,
       speed: 'fast',
       dryRun: true,
       skipNavigate: true,
     });
     assert.strictEqual(ttDry.ok, true);
     assert.strictEqual(ttDry.dryRun, true);
+    assert.strictEqual(await vPage.locator('#tt-cover-up').evaluate((el) => el.files.length), 1);
 
     await vPage.setContent(`
       <html><body>
         <input type="file" accept="video/*" />
         <div role="textbox" contenteditable="true" style="width:300px;height:80px;border:1px solid #ccc;"></div>
+        <div role="button">Chỉnh sửa ảnh bìa</div>
+        <input type="file" accept="image/*" id="fb-thumb-up" />
         <div role="button" aria-label="Đăng">Đăng</div>
       </body></html>
     `);
     const fbDry = await videoPoster.publishToFacebookReels(vPage, {
       filePath: dummyMp4,
       caption: 'Test FB Reels caption #bds',
+      thumbnailPath: dummyThumb,
       speed: 'fast',
       dryRun: true,
       skipNavigate: true,
     });
     assert.strictEqual(fbDry.ok, true);
     assert.strictEqual(fbDry.dryRun, true);
+    assert.strictEqual(await vPage.locator('#fb-thumb-up').evaluate((el) => el.files.length), 1);
 
     const ytMetaShort = videoPoster.buildYouTubeMeta('Đất đẹp Phước Hải 100m2\nGiá 1 tỷ 5');
     assert.ok(ytMetaShort.title.includes('#Shorts'));

@@ -2659,7 +2659,17 @@ function renderVideosList(items) {
       return `
       <div class="card" style="padding:14px;">
         <div style="display:flex; gap:14px; align-items:flex-start; flex-wrap:wrap;">
-          <video src="/api/videos/${v.id}/stream" controls preload="metadata" style="width:110px; height:160px; border-radius:10px; background:#0f172a; object-fit:cover; flex-shrink:0;"></video>
+          <div style="display:flex; flex-direction:column; gap:6px; width:110px; flex-shrink:0;">
+            <video src="/api/videos/${v.id}/stream" controls preload="metadata" style="width:110px; height:160px; border-radius:10px; background:#0f172a; object-fit:cover;"></video>
+            ${
+              v.has_thumbnail
+                ? `<img src="/api/videos/${v.id}/thumbnail?t=${encodeURIComponent(v.updated_at || '')}" onclick="openImageLightbox('/api/videos/${v.id}/thumbnail?t=${encodeURIComponent(v.updated_at || '')}')" style="width:110px; height:80px; object-fit:cover; border-radius:8px; cursor:pointer; border:1px solid #cbd5e1;" title="Ảnh bìa (Thumbnail)" />`
+                : `<div class="muted" style="font-size:11px; text-align:center; padding:6px 4px; border:1px dashed #cbd5e1; border-radius:8px;">Chưa có ảnh bìa</div>`
+            }
+            <input type="file" id="vid-thumb-input-${v.id}" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="uploadVideoThumbnail(${v.id}, this)" />
+            <button type="button" class="btn btn-sm btn-secondary" style="width:100%; font-size:11px;" onclick="document.getElementById('vid-thumb-input-${v.id}').click()">🖼️ Chọn ảnh bìa</button>
+            ${v.has_thumbnail ? `<button type="button" class="btn btn-sm btn-ghost" style="width:100%; font-size:11px; color:#dc2626;" onclick="deleteVideoThumbnail(${v.id})">✕ Xóa ảnh</button>` : ''}
+          </div>
           <div style="flex:1; min-width:260px;">
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
               <strong>Video #${v.id} · ${esc(v.file_name)}</strong>
@@ -2751,6 +2761,36 @@ window.deleteVideoItem = async (id) => {
     toast(`Đã xóa Video #${id}.`);
     loadVideos();
     refreshStatus();
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
+window.uploadVideoThumbnail = async (id, inputEl) => {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+  try {
+    const res = await fetch(`/api/videos/${id}/thumbnail`, {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'image/jpeg' },
+      body: file,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Lỗi HTTP ${res.status}`);
+    toast(`Đã gắn ảnh bìa cho Video #${id}.`);
+    loadVideos();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    if (inputEl) inputEl.value = '';
+  }
+};
+
+window.deleteVideoThumbnail = async (id) => {
+  try {
+    await api(`/api/videos/${id}/thumbnail`, { method: 'DELETE' });
+    toast(`Đã xóa ảnh bìa của Video #${id}.`);
+    loadVideos();
   } catch (err) {
     toast(err.message);
   }

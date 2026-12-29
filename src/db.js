@@ -207,6 +207,7 @@ function initDb(customDbPath = null) {
       file_path TEXT NOT NULL,
       file_name TEXT NOT NULL DEFAULT '',
       file_size INTEGER NOT NULL DEFAULT 0,
+      thumbnail_path TEXT NOT NULL DEFAULT '',
       sort_order INTEGER NOT NULL DEFAULT 0,
       post_tiktok INTEGER NOT NULL DEFAULT 1,
       post_fb_profile INTEGER NOT NULL DEFAULT 1,
@@ -261,6 +262,7 @@ function initDb(customDbPath = null) {
     "ALTER TABLE accounts ADD COLUMN groups_scanned_at TEXT DEFAULT ''",
     "ALTER TABLE video_items ADD COLUMN post_youtube INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE video_items ADD COLUMN youtube_status TEXT NOT NULL DEFAULT 'pending'",
+    "ALTER TABLE video_items ADD COLUMN thumbnail_path TEXT NOT NULL DEFAULT ''",
   ];
   for (const sql of alterStmts) {
     try {
@@ -1363,6 +1365,7 @@ function hydrateVideoItem(row) {
   if (!row) return row;
   return {
     ...row,
+    has_thumbnail: Boolean(row.thumbnail_path && fs.existsSync(row.thumbnail_path)),
     fb_page_urls: safeJsonParse(row.fb_page_urls_json || '[]', []),
     fb_pages_status: safeJsonParse(row.fb_pages_status_json || '{}', {}),
   };
@@ -1434,11 +1437,11 @@ function createVideoItem(data) {
   const info = db
     .prepare(
       `INSERT INTO video_items (
-         account_id, title, caption, file_path, file_name, file_size, sort_order,
+         account_id, title, caption, file_path, file_name, file_size, thumbnail_path, sort_order,
          post_tiktok, post_fb_profile, post_youtube, fb_page_urls_json, scheduled_at,
          status, tiktok_status, fb_profile_status, youtube_status, fb_pages_status_json,
          error_message, posted_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       Number(data.account_id),
@@ -1447,6 +1450,7 @@ function createVideoItem(data) {
       data.file_path,
       data.file_name || path.basename(data.file_path || ''),
       Number(data.file_size) || 0,
+      data.thumbnail_path || '',
       Number(data.sort_order) || 0,
       data.post_tiktok === 0 || data.post_tiktok === false ? 0 : 1,
       data.post_fb_profile === 0 || data.post_fb_profile === false ? 0 : 1,
@@ -1474,6 +1478,7 @@ function updateVideoItem(id, patch) {
     'file_path',
     'file_name',
     'file_size',
+    'thumbnail_path',
     'sort_order',
     'post_tiktok',
     'post_fb_profile',

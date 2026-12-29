@@ -1331,6 +1331,59 @@ function createApp() {
     }
   });
 
+  app.get('/api/videos/:id/thumbnail', (req, res) => {
+    const item = db.getVideoItemById(Number(req.params.id));
+    if (!item || !item.thumbnail_path || !fs.existsSync(item.thumbnail_path)) {
+      return res.status(404).end();
+    }
+    res.sendFile(item.thumbnail_path);
+  });
+
+  app.post(
+    '/api/videos/:id/thumbnail',
+    express.raw({
+      type: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/octet-stream'],
+      limit: '15mb',
+    }),
+    (req, res) => {
+      try {
+        const id = Number(req.params.id);
+        const item = db.getVideoItemById(id);
+        if (!item) return res.status(404).json({ error: 'Không tìm thấy video.' });
+        if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+          return res.status(400).json({ error: 'File ảnh bìa trống hoặc không hợp lệ.' });
+        }
+        const ct = String(req.headers['content-type'] || '').toLowerCase();
+        const ext = ct.includes('png') ? '.png' : ct.includes('webp') ? '.webp' : '.jpg';
+        const thumbsDir = path.join(db.MEDIA_DIR, 'video_thumbs');
+        if (!fs.existsSync(thumbsDir)) {
+          fs.mkdirSync(thumbsDir, { recursive: true });
+        }
+        if (item.thumbnail_path && item.thumbnail_path.startsWith(thumbsDir) && fs.existsSync(item.thumbnail_path)) {
+          fs.rmSync(item.thumbnail_path, { force: true });
+        }
+        const destPath = path.join(thumbsDir, `video_${id}_${Date.now()}${ext}`);
+        fs.writeFileSync(destPath, req.body);
+        const updated = db.updateVideoItem(id, { thumbnail_path: destPath });
+        res.json(updated);
+      } catch (err) {
+        res.status(500).json({ error: err.message });
+      }
+    }
+  );
+
+  app.delete('/api/videos/:id/thumbnail', (req, res) => {
+    const id = Number(req.params.id);
+    const item = db.getVideoItemById(id);
+    if (!item) return res.status(404).json({ error: 'Không tìm thấy video.' });
+    const thumbsDir = path.join(db.MEDIA_DIR, 'video_thumbs');
+    if (item.thumbnail_path && item.thumbnail_path.startsWith(thumbsDir) && fs.existsSync(item.thumbnail_path)) {
+      fs.rmSync(item.thumbnail_path, { force: true });
+    }
+    db.updateVideoItem(id, { thumbnail_path: '' });
+    res.json({ ok: true });
+  });
+
   app.get('/api/videos/:id/stream', (req, res) => {
     const item = db.getVideoItemById(Number(req.params.id));
     if (!item || !item.file_path || !fs.existsSync(item.file_path)) {

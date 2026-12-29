@@ -68,13 +68,24 @@ function scanVideoFolder(folderPath, opts = {}) {
       caption = buildDefaultCaption(fileName, opts.defaultHashtags || '');
     }
 
+    const baseNoExt = path.basename(fileName, path.extname(fileName));
+    let thumbnailPath = '';
+    for (const imgExt of ['.jpg', '.jpeg', '.png', '.webp']) {
+      const candidate = path.join(absFolder, `${baseNoExt}${imgExt}`);
+      if (fs.existsSync(candidate)) {
+        thumbnailPath = candidate;
+        break;
+      }
+    }
+
     const created = db.createVideoItem({
       account_id: accountId,
-      title: path.basename(fileName, path.extname(fileName)),
+      title: baseNoExt,
       caption,
       file_path: absPath,
       file_name: fileName,
       file_size: fileSize,
+      thumbnail_path: thumbnailPath,
       sort_order: i + 1,
       post_tiktok: opts.postTiktok === false || opts.postTiktok === 0 ? 0 : 1,
       post_fb_profile: opts.postFbProfile === false || opts.postFbProfile === 0 ? 0 : 1,
