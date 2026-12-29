@@ -909,6 +909,41 @@ async function runTests() {
   });
   assert.strictEqual(db.getVideoVariantForAccount(scan1.items[0].id, vidAcc2.id).id, spreadItem.id);
 
+  const page2Copy = db.createVideoItem({
+    account_id: vidAcc.id,
+    title: 'Page 2 copy',
+    caption: rwCap,
+    file_path: realMp4,
+    source_video_id: scan1.items[0].id,
+    target_page_url: 'https://www.facebook.com/page2',
+    fb_page_urls: ['https://www.facebook.com/page2'],
+    post_fb_profile: 0,
+    post_tiktok: 0,
+    post_youtube: 0,
+    needs_variant: 1,
+  });
+  const page3Copy = db.createVideoItem({
+    account_id: vidAcc.id,
+    title: 'Page 3 copy',
+    caption: rwCap,
+    file_path: realMp4,
+    source_video_id: scan1.items[0].id,
+    target_page_url: 'https://www.facebook.com/page3',
+    fb_page_urls: ['https://www.facebook.com/page3'],
+    post_fb_profile: 0,
+    post_tiktok: 0,
+    post_youtube: 0,
+    needs_variant: 1,
+  });
+  assert.strictEqual(
+    db.getVideoVariantForAccount(scan1.items[0].id, vidAcc.id, 'https://www.facebook.com/page2').id,
+    page2Copy.id
+  );
+  assert.strictEqual(
+    db.getVideoVariantForAccount(scan1.items[0].id, vidAcc.id, 'https://www.facebook.com/page3').id,
+    page3Copy.id
+  );
+
   let vidBrowser;
   try {
     vidBrowser = await chromium.launch({ headless: true, channel: 'chrome' });

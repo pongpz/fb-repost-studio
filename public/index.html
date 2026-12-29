@@ -312,7 +312,7 @@
                 </div>
               </div>
               <div class="form-group">
-                <label>Link Fanpage Facebook đăng Reels kèm theo (mỗi dòng 1 link, có thể bỏ trống)</label>
+                <label>Link Fanpage chính đăng Ngày 1 (vd: Page 1 — Page 2, 3 nên để ở mục Rải lệch ngày bên dưới)</label>
                 <textarea class="textarea" id="video-fb-page-urls" rows="3" placeholder="https://www.facebook.com/tenpage1"></textarea>
                 <div id="video-fb-pages-quick" class="btn-row" style="margin-top:6px;"></div>
               </div>
@@ -327,13 +327,21 @@
         <div class="card" style="margin-bottom:16px;">
           <div class="card-header">
             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-              <h2>🔀 Rải đa tài khoản lệch ngày + Khác mã hash (FFmpeg)</h2>
+              <h2>🔀 Rải lịch lệch ngày cho nhiều Fanpage &amp; Tài khoản phụ</h2>
               <span id="video-ffmpeg-status" class="pill badge-muted">⏳ Kiểm tra FFmpeg...</span>
             </div>
-            <button class="btn btn-primary" id="btn-video-spread" type="button">🔀 Rải các video chờ sang tài khoản phụ</button>
+            <button class="btn btn-primary" id="btn-video-spread" type="button">🔀 Rải lịch lệch ngày (Page / Nick phụ)</button>
           </div>
           <div class="form-group">
-            <label>Chọn các tài khoản phụ muốn rải (đăng FB Reels lệch ngày, tránh đánh trùng)</label>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+              <label style="margin:0;">Link các Fanpage phụ trên CÙNG 1 Chrome để rải lệch ngày (mỗi dòng 1 link: Page 2, Page 3...)</label>
+              <button class="btn btn-sm btn-ghost" id="btn-video-split-pages" type="button">⬇️ Tách Page 2, 3 từ ô trên xuống đây</button>
+            </div>
+            <textarea class="textarea" id="video-spread-page-urls" rows="2" placeholder="https://www.facebook.com/tenpage2&#10;https://www.facebook.com/tenpage3"></textarea>
+            <div id="video-spread-pages-quick" class="btn-row" style="margin-top:6px;"></div>
+          </div>
+          <div class="form-group">
+            <label>Tài khoản Chrome phụ khác (tùy chọn — để trống nếu chỉ dùng 1 Chrome)</label>
             <div id="video-spread-accounts-box" class="btn-row" style="gap:14px; margin-top:4px;"></div>
           </div>
           <div class="form-row">

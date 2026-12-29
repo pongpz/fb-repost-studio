@@ -2556,6 +2556,10 @@ function getVideoConfigPayload(recalculate = false) {
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean);
+  const spreadPageUrls = String(document.getElementById('video-spread-page-urls')?.value || '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
   return {
     enabled: Boolean(document.getElementById('video-schedule-enabled')?.checked),
     account_id: document.getElementById('video-account-id')?.value || '',
@@ -2565,6 +2569,7 @@ function getVideoConfigPayload(recalculate = false) {
     post_fb_profile: Boolean(document.getElementById('video-post-fb-profile')?.checked),
     post_youtube: Boolean(document.getElementById('video-post-youtube')?.checked),
     fb_page_urls: pageUrls,
+    spread_page_urls: spreadPageUrls,
     folder: String(document.getElementById('video-folder-path')?.value || '').trim(),
     default_hashtags: String(document.getElementById('video-default-hashtags')?.value || '').trim(),
     recalculate,
@@ -2612,6 +2617,9 @@ async function loadVideos() {
     const pagesEl = document.getElementById('video-fb-page-urls');
     if (pagesEl) pagesEl.value = (cfg.fb_page_urls || []).join('\n');
 
+    const spreadPagesEl = document.getElementById('video-spread-page-urls');
+    if (spreadPagesEl) spreadPagesEl.value = (cfg.spread_page_urls || []).join('\n');
+
     const quickPages = document.getElementById('video-fb-pages-quick');
     if (quickPages) {
       quickPages.innerHTML = (data.fbPages || [])
@@ -2619,6 +2627,16 @@ async function loadVideos() {
         .map(
           (p) =>
             `<button type="button" class="btn btn-sm btn-ghost" onclick="addVideoFbPageUrl('${esc(p.url)}')">+ ${esc(p.name)}</button>`
+        )
+        .join('');
+    }
+    const quickSpreadPages = document.getElementById('video-spread-pages-quick');
+    if (quickSpreadPages) {
+      quickSpreadPages.innerHTML = (data.fbPages || [])
+        .filter((p) => p.url)
+        .map(
+          (p) =>
+            `<button type="button" class="btn btn-sm btn-ghost" onclick="addVideoSpreadPageUrl('${esc(p.url)}')">+ ${esc(p.name)}</button>`
         )
         .join('');
     }
@@ -2671,6 +2689,16 @@ window.addVideoFbPageUrl = (url) => {
   }
 };
 
+window.addVideoSpreadPageUrl = (url) => {
+  const el = document.getElementById('video-spread-page-urls');
+  if (!el) return;
+  const lines = el.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (!lines.includes(url)) {
+    lines.push(url);
+    el.value = lines.join('\n');
+  }
+};
+
 function renderVideosList(items) {
   const listEl = document.getElementById('videos-list');
   if (!listEl) return;
@@ -2682,7 +2710,13 @@ function renderVideosList(items) {
     .map((v) => {
       const pageCount = (v.fb_page_urls || []).length;
       const pagesDone = Object.values(v.fb_pages_status || {}).filter((s) => s === 'success').length;
-      const pagesPill = pageCount > 0 ? `<span class="pill badge-blue">Page: ${pagesDone}/${pageCount}</span>` : '';
+      const pageSlugs = (v.fb_page_urls || [])
+        .map((u) => {
+          const slug = String(u || '').replace(/\/+$/, '').split('/').pop() || u;
+          return `<span class="pill badge-blue">📄 ${esc(slug.slice(0, 28))}</span>`;
+        })
+        .join(' ');
+      const pagesPill = pageCount > 0 ? `<span class="pill badge-blue">Page: ${pagesDone}/${pageCount}</span> ${pageSlugs}` : '';
       return `
       <div class="card" style="padding:14px;">
         <div style="display:flex; gap:14px; align-items:flex-start; flex-wrap:wrap;">
@@ -2852,13 +2886,33 @@ window.rewriteVideoCaptionItem = async (id) => {
   }
 };
 
+document.getElementById('btn-video-split-pages')?.addEventListener('click', () => {
+  const mainEl = document.getElementById('video-fb-page-urls');
+  const spreadEl = document.getElementById('video-spread-page-urls');
+  if (!mainEl || !spreadEl) return;
+  const lines = mainEl.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (lines.length < 2) {
+    toast('Ô Fanpage chính cần có từ 2 link trở lên mới tách được Page 2, 3 xuống.');
+    return;
+  }
+  mainEl.value = lines[0];
+  const existingSpread = spreadEl.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const merged = Array.from(new Set([...existingSpread, ...lines.slice(1)]));
+  spreadEl.value = merged.join('\n');
+  toast(`Đã giữ Page 1 ở trên và chuyển ${lines.length - 1} Page xuống mục Rải lệch ngày.`);
+});
+
 document.getElementById('btn-video-spread')?.addEventListener('click', async () => {
   try {
     const targetIds = Array.from(document.querySelectorAll('.video-spread-acc-cb:checked')).map((el) =>
       Number(el.value)
     );
-    if (targetIds.length === 0) {
-      toast('Vui lòng tick ít nhất 1 tài khoản phụ để rải lịch.');
+    const targetPageUrls = String(document.getElementById('video-spread-page-urls')?.value || '')
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (targetIds.length === 0 && targetPageUrls.length === 0) {
+      toast('Vui lòng nhập ít nhất 1 link Fanpage phụ hoặc chọn 1 tài khoản Chrome phụ.');
       return;
     }
     const gapDays = Number(document.getElementById('video-spread-gap-days')?.value) || 3;
@@ -2868,6 +2922,7 @@ document.getElementById('btn-video-spread')?.addEventListener('click', async () 
       method: 'POST',
       body: JSON.stringify({
         target_account_ids: targetIds,
+        target_page_urls: targetPageUrls,
         gap_days: gapDays,
         caption_mode: captionMode,
         use_ffmpeg: useFfmpeg,

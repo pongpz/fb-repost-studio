@@ -358,6 +358,47 @@ async function publishToTikTok(
   return { ok: true, message: 'Đã bấm Đăng trên TikTok (đang xử lý).' };
 }
 
+async function ensurePersonalProfileIdentity(page, speed = 'normal') {
+  try {
+    await page.goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await human.randomDelay(1600, 2200);
+    const fbAuth = await browserManager.detectAuthState(page);
+    if (fbAuth !== 'logged_in') return fbAuth;
+
+    const actingAsPage = await page
+      .evaluate(() => {
+        if (document.querySelector('a[href*="/professional_dashboard"]')) return true;
+        const txt = document.body?.innerText || '';
+        return /Bảng điều khiển chuyên nghiệp|Professional dashboard|Bạn đang tương tác với tư cách|You're interacting as/i.test(
+          txt
+        );
+      })
+      .catch(() => false);
+    if (!actingAsPage) return 'logged_in';
+
+    const profileBtn = page
+      .locator(
+        'div[role="button"][aria-label="Tài khoản của bạn"], div[role="button"][aria-label="Your profile"], svg[aria-label="Tài khoản của bạn"], svg[aria-label="Your profile"]'
+      )
+      .first();
+    if (await profileBtn.isVisible().catch(() => false)) {
+      await human.humanClick(page, profileBtn, { speed });
+      await human.randomDelay(900, 1400);
+      const switchBtn = page
+        .locator('[aria-label*="Chuyển sang"], [aria-label*="Switch to"]')
+        .first();
+      if (await switchBtn.isVisible().catch(() => false)) {
+        await human.humanClick(page, switchBtn, { speed });
+        await human.randomDelay(2200, 3200);
+        db.addLog('info', 'video', 'FB Reels: Đã chuyển về tư cách Trang cá nhân.');
+      }
+    }
+    return 'logged_in';
+  } catch {
+    return 'logged_in';
+  }
+}
+
 async function publishToFacebookReels(
   page,
   {
@@ -386,12 +427,24 @@ async function publishToFacebookReels(
       }
       const switchBtn = page
         .locator(
-          'div[role="button"]:has-text("Chuyển ngay"), div[role="button"]:has-text("Chuyển"), div[role="button"]:has-text("Switch Now"), div[role="button"]:has-text("Switch")'
+          'div[role="button"]:has-text("Chuyển ngay"), div[role="button"]:has-text("Chuyển sang Trang"), div[role="button"]:has-text("Chuyển"), div[role="button"]:has-text("Switch Now"), div[role="button"]:has-text("Switch into Page"), div[role="button"]:has-text("Switch")'
         )
         .first();
       if (await switchBtn.isVisible().catch(() => false)) {
         await human.humanClick(page, switchBtn, { speed });
         await human.randomDelay(2500, 3800);
+        db.addLog('info', 'video', `FB Reels: Đã chuyển sang tư cách Fanpage (${targetUrl}).`);
+      } else {
+        db.addLog('info', 'video', `FB Reels: Đang ở tư cách Fanpage (${targetUrl}).`);
+      }
+    } else if (!isPage) {
+      const pAuth = await ensurePersonalProfileIdentity(page, speed);
+      if (pAuth !== 'logged_in') {
+        return {
+          ok: false,
+          status: 'paused_auth',
+          message: `Facebook gặp ${pAuth}. Vui lòng kiểm tra trên Chrome.`,
+        };
       }
     }
 

@@ -1139,6 +1139,7 @@ function createApp() {
         folder: settings.video_schedule_folder || '',
         default_hashtags: settings.video_schedule_default_hashtags || '',
         spread_account_ids: db.safeJsonParse(settings.video_spread_account_ids_json || '[]', []),
+        spread_page_urls: db.safeJsonParse(settings.video_spread_page_urls_json || '[]', []),
         spread_gap_days: Number(settings.video_spread_gap_days) || 3,
         spread_use_ffmpeg: settings.video_spread_use_ffmpeg !== '0',
         spread_caption_mode: settings.video_spread_caption_mode || 'auto',
@@ -1170,6 +1171,9 @@ function createApp() {
         video_schedule_default_hashtags: String(b.default_hashtags || '').trim(),
         ...(Array.isArray(b.spread_account_ids)
           ? { video_spread_account_ids_json: JSON.stringify(b.spread_account_ids.map(Number).filter(Boolean)) }
+          : {}),
+        ...(Array.isArray(b.spread_page_urls)
+          ? { video_spread_page_urls_json: JSON.stringify(b.spread_page_urls.map((u) => String(u || '').trim()).filter(Boolean)) }
           : {}),
         ...(b.spread_gap_days !== undefined
           ? { video_spread_gap_days: String(Math.max(1, Math.min(30, Number(b.spread_gap_days) || 3))) }
@@ -1354,17 +1358,24 @@ function createApp() {
       const settings = db.getAllSettings();
       const b = req.body || {};
       const targetIds = Array.isArray(b.target_account_ids)
-        ? b.target_account_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)
+        ? Array.from(new Set(b.target_account_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)))
         : [];
-      if (targetIds.length === 0) {
-        return res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 tài khoản phụ để rải lịch.' });
+      const targetPageUrls = Array.isArray(b.target_page_urls)
+        ? Array.from(new Set(b.target_page_urls.map((u) => String(u || '').trim()).filter(Boolean)))
+        : [];
+      if (targetIds.length === 0 && targetPageUrls.length === 0) {
+        return res.status(400).json({
+          error: 'Vui lòng nhập ít nhất 1 link Fanpage phụ (trên cùng Chrome) hoặc chọn 1 tài khoản phụ.',
+        });
       }
       const gapDays = Math.max(1, Math.min(30, Number(b.gap_days) || 3));
       const useFfmpeg = b.use_ffmpeg !== false;
       const captionMode = String(b.caption_mode || 'auto');
+      const dedupFromPrimary = b.dedup_from_primary !== false;
 
       db.setSettings({
         video_spread_account_ids_json: JSON.stringify(targetIds),
+        video_spread_page_urls_json: JSON.stringify(targetPageUrls),
         video_spread_gap_days: String(gapDays),
         video_spread_use_ffmpeg: useFfmpeg ? '1' : '0',
         video_spread_caption_mode: captionMode,
@@ -1386,11 +1397,56 @@ function createApp() {
 
       for (const srcVid of primaryVideos) {
         const baseMs = srcVid.scheduled_at ? new Date(srcVid.scheduled_at).getTime() : Date.now();
-        const targets = targetIds.filter((id) => id !== srcVid.account_id);
         let step = 0;
+
+        // A. Secondary Fanpages on the SAME Chrome profile
+        for (const pageUrl of targetPageUrls) {
+          if (dedupFromPrimary && Array.isArray(srcVid.fb_page_urls) && srcVid.fb_page_urls.includes(pageUrl)) {
+            const remainingPages = srcVid.fb_page_urls.filter((u) => u !== pageUrl);
+            if (remainingPages.length > 0 || srcVid.post_fb_profile || srcVid.post_tiktok || srcVid.post_youtube) {
+              db.updateVideoItem(srcVid.id, { fb_page_urls: remainingPages });
+              srcVid.fb_page_urls = remainingPages;
+            }
+          }
+          step++;
+          if (db.getVideoVariantForAccount(srcVid.id, srcVid.account_id, pageUrl)) {
+            skippedCount++;
+            continue;
+          }
+          const jitterMs = (Math.floor(Math.random() * 31) - 15) * 60 * 1000;
+          const schedIso = new Date(baseMs + step * gapDays * 86400000 + jitterMs).toISOString();
+          const newCaption = await videoVariant.rewriteVideoCaption(srcVid.caption, {
+            mode: captionMode,
+            settings,
+          });
+          db.createVideoItem({
+            account_id: srcVid.account_id,
+            title: srcVid.title || '',
+            caption: newCaption,
+            file_path: srcVid.file_path,
+            file_name: srcVid.file_name,
+            file_size: srcVid.file_size,
+            thumbnail_path: srcVid.thumbnail_path || '',
+            source_video_id: srcVid.id,
+            target_page_url: pageUrl,
+            is_variant: 0,
+            needs_variant: useFfmpeg ? 1 : 0,
+            sort_order: srcVid.sort_order,
+            post_tiktok: 0,
+            post_fb_profile: 0,
+            post_youtube: 0,
+            fb_page_urls: [pageUrl],
+            scheduled_at: schedIso,
+            status: 'queued',
+          });
+          createdCount++;
+        }
+
+        // B. Secondary Chrome profiles
+        const targets = targetIds.filter((id) => id !== srcVid.account_id);
         for (const accId of targets) {
           step++;
-          if (db.getVideoVariantForAccount(srcVid.id, accId)) {
+          if (db.getVideoVariantForAccount(srcVid.id, accId, '')) {
             skippedCount++;
             continue;
           }
@@ -1409,6 +1465,7 @@ function createApp() {
             file_size: srcVid.file_size,
             thumbnail_path: srcVid.thumbnail_path || '',
             source_video_id: srcVid.id,
+            target_page_url: '',
             is_variant: 0,
             needs_variant: useFfmpeg ? 1 : 0,
             sort_order: srcVid.sort_order,
@@ -1426,9 +1483,16 @@ function createApp() {
       db.addLog(
         'info',
         'video',
-        `🔀 Đã rải ${createdCount} lịch đăng lệch ${gapDays} ngày sang tài khoản phụ (bỏ qua ${skippedCount} trùng).`
+        `🔀 Đã rải ${createdCount} lịch đăng lệch ${gapDays} ngày (${targetPageUrls.length} Fanpage cùng Chrome, ${targetIds.length} nick phụ; bỏ qua ${skippedCount} trùng).`
       );
-      res.json({ ok: true, createdCount, skippedCount, gapDays });
+      res.json({
+        ok: true,
+        createdCount,
+        skippedCount,
+        gapDays,
+        pageTargetsCount: targetPageUrls.length,
+        accountTargetsCount: targetIds.length,
+      });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

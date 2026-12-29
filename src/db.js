@@ -68,6 +68,7 @@ const DEFAULT_SETTINGS = {
   video_schedule_folder: '',
   video_schedule_default_hashtags: '#phuochai #bdsphuochai #datnenbariavungtau #batdongsan',
   video_spread_account_ids_json: '[]',
+  video_spread_page_urls_json: '[]',
   video_spread_gap_days: '3',
   video_spread_use_ffmpeg: '1',
   video_spread_caption_mode: 'auto',
@@ -213,6 +214,7 @@ function initDb(customDbPath = null) {
       file_size INTEGER NOT NULL DEFAULT 0,
       thumbnail_path TEXT NOT NULL DEFAULT '',
       source_video_id INTEGER DEFAULT NULL,
+      target_page_url TEXT NOT NULL DEFAULT '',
       is_variant INTEGER NOT NULL DEFAULT 0,
       needs_variant INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
@@ -271,6 +273,7 @@ function initDb(customDbPath = null) {
     "ALTER TABLE video_items ADD COLUMN youtube_status TEXT NOT NULL DEFAULT 'pending'",
     "ALTER TABLE video_items ADD COLUMN thumbnail_path TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE video_items ADD COLUMN source_video_id INTEGER DEFAULT NULL",
+    "ALTER TABLE video_items ADD COLUMN target_page_url TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE video_items ADD COLUMN is_variant INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE video_items ADD COLUMN needs_variant INTEGER NOT NULL DEFAULT 0",
   ];
@@ -1439,10 +1442,12 @@ function getVideoItemByFilePath(accountId, filePath) {
   return hydrateVideoItem(row);
 }
 
-function getVideoVariantForAccount(sourceVideoId, accountId) {
+function getVideoVariantForAccount(sourceVideoId, accountId, targetPageUrl = '') {
   const row = db
-    .prepare('SELECT * FROM video_items WHERE source_video_id = ? AND account_id = ? LIMIT 1')
-    .get(Number(sourceVideoId), Number(accountId));
+    .prepare(
+      'SELECT * FROM video_items WHERE source_video_id = ? AND account_id = ? AND target_page_url = ? LIMIT 1'
+    )
+    .get(Number(sourceVideoId), Number(accountId), String(targetPageUrl || ''));
   return hydrateVideoItem(row);
 }
 
@@ -1455,11 +1460,11 @@ function createVideoItem(data) {
     .prepare(
       `INSERT INTO video_items (
          account_id, title, caption, file_path, file_name, file_size, thumbnail_path,
-         source_video_id, is_variant, needs_variant, sort_order,
+         source_video_id, target_page_url, is_variant, needs_variant, sort_order,
          post_tiktok, post_fb_profile, post_youtube, fb_page_urls_json, scheduled_at,
          status, tiktok_status, fb_profile_status, youtube_status, fb_pages_status_json,
          error_message, posted_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       Number(data.account_id),
@@ -1470,6 +1475,7 @@ function createVideoItem(data) {
       Number(data.file_size) || 0,
       data.thumbnail_path || '',
       data.source_video_id ? Number(data.source_video_id) : null,
+      data.target_page_url || '',
       data.is_variant ? 1 : 0,
       data.needs_variant ? 1 : 0,
       Number(data.sort_order) || 0,
@@ -1501,6 +1507,7 @@ function updateVideoItem(id, patch) {
     'file_size',
     'thumbnail_path',
     'source_video_id',
+    'target_page_url',
     'is_variant',
     'needs_variant',
     'sort_order',
