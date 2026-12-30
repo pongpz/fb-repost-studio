@@ -1058,20 +1058,67 @@ async function runTests() {
         <div id="title-textarea"><div id="textbox" contenteditable="true" style="width:300px;height:40px;border:1px solid #ccc;"></div></div>
         <div id="description-textarea"><div id="textbox" contenteditable="true" style="width:300px;height:80px;border:1px solid #ccc;"></div></div>
         <tp-yt-paper-radio-button name="VIDEO_MADE_FOR_KIDS_NOT_MFK">No</tp-yt-paper-radio-button>
-        <tp-yt-paper-radio-button name="PUBLIC">Public</tp-yt-paper-radio-button>
+        <tp-yt-paper-radio-button name="PRIVATE" id="vis-private">Riêng tư</tp-yt-paper-radio-button>
+        <tp-yt-paper-radio-button name="UNLISTED" id="vis-unlisted">Không công khai</tp-yt-paper-radio-button>
+        <tp-yt-paper-radio-button name="PUBLIC" id="vis-public">Công khai</tp-yt-paper-radio-button>
         <button id="done-button">Publish</button>
+        <script>
+          window.__pickedVis = '';
+          ['vis-private', 'vis-unlisted', 'vis-public'].forEach(id => {
+            document.getElementById(id).addEventListener('click', (e) => {
+              window.__pickedVis = e.currentTarget.getAttribute('name');
+              e.currentTarget.setAttribute('aria-checked', 'true');
+            });
+          });
+        </script>
       </body></html>
     `);
     assert.strictEqual(await videoPoster.detectYouTubeAuthState(vPage), 'logged_in');
     const ytDry = await videoPoster.publishToYouTube(vPage, {
       filePath: dummyMp4,
       caption: 'Bán đất Phước Hải 100m2\nGiá 1 tỷ 5',
+      visibility: 'PUBLIC',
       speed: 'fast',
       dryRun: true,
       skipNavigate: true,
     });
     assert.strictEqual(ytDry.ok, true);
     assert.strictEqual(ytDry.dryRun, true);
+    assert.strictEqual(await vPage.evaluate(() => window.__pickedVis), 'PUBLIC');
+
+    await vPage.setContent(`
+      <html><body>
+        <input type="file" />
+        <div class="public-DraftEditor-content" contenteditable="true" style="width:300px;height:80px;border:1px solid #ccc;"></div>
+        <button data-e2e="post_video_button" id="tt-post-btn">Đăng</button>
+        <div class="TUXModal" id="tt-confirm-modal" style="display:none;">
+          <div>Tiếp tục đăng?</div>
+          <button id="tt-cancel">Hủy</button>
+          <button id="tt-confirm-now">Đăng ngay</button>
+        </div>
+        <div id="tt-done-msg" style="display:none;">Đã tải video của bạn lên</div>
+        <script>
+          window.__ttConfirmClicked = false;
+          document.getElementById('tt-post-btn').addEventListener('click', () => {
+            setTimeout(() => { document.getElementById('tt-confirm-modal').style.display = 'block'; }, 200);
+          });
+          document.getElementById('tt-confirm-now').addEventListener('click', () => {
+            window.__ttConfirmClicked = true;
+            document.getElementById('tt-confirm-modal').style.display = 'none';
+            document.getElementById('tt-done-msg').style.display = 'block';
+          });
+        </script>
+      </body></html>
+    `);
+    const ttLiveModal = await videoPoster.publishToTikTok(vPage, {
+      filePath: dummyMp4,
+      caption: 'Test TikTok modal #bds',
+      speed: 'fast',
+      dryRun: false,
+      skipNavigate: true,
+    });
+    assert.strictEqual(ttLiveModal.ok, true);
+    assert.strictEqual(await vPage.evaluate(() => window.__ttConfirmClicked), true);
   } finally {
     await vidBrowser.close();
   }

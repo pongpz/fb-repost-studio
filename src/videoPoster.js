@@ -314,45 +314,76 @@ async function publishToTikTok(
   await postBtn.scrollIntoViewIfNeeded().catch(() => {});
   await human.randomDelay(600, 1100);
   await human.humanClick(page, postBtn, { speed });
-  await human.randomDelay(1500, 2500);
+  await human.randomDelay(1200, 1800);
 
-  const confirmBtn = page
+  const confirmBtnLocator = page
     .locator(
-      'div[role="dialog"] button:text-is("Đăng ngay"), div[role="dialog"] button:text-is("Post now"), div[role="dialog"] button:text-is("Tiếp tục"), div[role="dialog"] button:text-is("Continue")'
+      [
+        'button:text-is("Đăng ngay")',
+        'button:text-is("Post now")',
+        'div[role="button"]:text-is("Đăng ngay")',
+        'div[role="button"]:text-is("Post now")',
+        '[role="dialog"] button:text-is("Tiếp tục")',
+        '[role="dialog"] button:text-is("Continue")',
+        '[class*="Modal"] button:has-text("Đăng ngay")',
+        '[class*="Modal"] button:has-text("Post now")',
+        '[class*="modal"] button:has-text("Đăng ngay")',
+        '[class*="modal"] button:has-text("Post now")',
+        'div:has(> button:text-is("Hủy")) button:text-is("Đăng ngay")',
+      ].join(', ')
     )
-    .first();
-  if (await confirmBtn.isVisible().catch(() => false)) {
-    await human.humanClick(page, confirmBtn, { speed });
-    await human.randomDelay(1200, 2000);
-  }
-
-  const postClickAuth = await detectTikTokAuthState(page);
-  if (postClickAuth === 'captcha') {
-    return {
-      ok: false,
-      status: 'paused_auth',
-      authState: 'captcha',
-      message: 'TikTok hiện Captcha sau khi bấm Đăng. Vui lòng xử lý trên Chrome.',
-    };
-  }
+    .locator('visible=true')
+    .last();
 
   const doneStart = Date.now();
-  while (Date.now() - doneStart < 35000) {
+  while (Date.now() - doneStart < 45000) {
+    if (isCancelled && isCancelled()) {
+      return { ok: false, status: 'cancelled', message: 'Đã hủy tác vụ.' };
+    }
+    const postClickAuth = await detectTikTokAuthState(page);
+    if (postClickAuth === 'captcha') {
+      return {
+        ok: false,
+        status: 'paused_auth',
+        authState: 'captcha',
+        message: 'TikTok hiện Captcha sau khi bấm Đăng. Vui lòng xử lý trên Chrome.',
+      };
+    }
+
+    if (await confirmBtnLocator.isVisible().catch(() => false)) {
+      await confirmBtnLocator.scrollIntoViewIfNeeded().catch(() => {});
+      await human.humanClick(page, confirmBtnLocator, { speed }).catch(async () => {
+        await confirmBtnLocator.evaluate((el) => el.click()).catch(() => {});
+      });
+      db.addLog('info', 'video', 'TikTok: Đã tự bấm xác nhận "Đăng ngay" trên hộp thoại kiểm tra bản quyền.');
+      await human.randomDelay(1600, 2400);
+      continue;
+    }
+
     const curUrl = page.url() || '';
-    if (/tiktokstudio\/content/i.test(curUrl)) {
+    if (/tiktokstudio\/(content|manage)/i.test(curUrl)) {
       return { ok: true, message: 'Đã đăng video lên TikTok thành công.' };
     }
     const hasSuccessText = await page
       .evaluate(() =>
-        /đã tải video của bạn lên|your video has been uploaded|quản lý bài đăng|manage your posts/i.test(
+        /đã tải video của bạn lên|video của bạn đang được tải lên|your video has been uploaded|your video is being uploaded|quản lý bài đăng|manage your posts/i.test(
           document.body?.innerText || ''
         )
       )
       .catch(() => false);
-    if (hasSuccessText) {
+    if (hasSuccessText && !(await confirmBtnLocator.isVisible().catch(() => false))) {
       return { ok: true, message: 'Đã đăng video lên TikTok thành công.' };
     }
     await new Promise((r) => setTimeout(r, 1000));
+  }
+
+  if (await confirmBtnLocator.isVisible().catch(() => false)) {
+    throw new Error('TikTok vẫn đang hiển thị hộp thoại "Tiếp tục đăng?", chưa bấm được "Đăng ngay".');
+  }
+  const stillOnUpload = /tiktokstudio\/upload/i.test(page.url() || '');
+  const postStillVisible = await postBtn.isVisible().catch(() => false);
+  if (stillOnUpload && postStillVisible) {
+    throw new Error('TikTok chưa hoàn tất đăng (vẫn còn ở trang tải lên).');
   }
 
   return { ok: true, message: 'Đã bấm Đăng trên TikTok (đang xử lý).' };
@@ -775,26 +806,46 @@ async function publishToYouTube(
     await human.randomDelay(400, 700);
   }
 
-  const visRadioSelector =
-    visibility === 'UNLISTED'
-      ? 'tp-yt-paper-radio-button[name="UNLISTED"], tp-yt-paper-radio-button:has-text("Không công khai"), tp-yt-paper-radio-button:has-text("Unlisted")'
-      : 'tp-yt-paper-radio-button[name="PUBLIC"], tp-yt-paper-radio-button:has-text("Công khai"), tp-yt-paper-radio-button:has-text("Public")';
+  const targetVisName = visibility === 'UNLISTED' ? 'UNLISTED' : 'PUBLIC';
+  const visByName = page.locator(`tp-yt-paper-radio-button[name="${targetVisName}"]`).first();
+  const visByExactText = page
+    .locator('tp-yt-paper-radio-button')
+    .filter({
+      hasText:
+        visibility === 'UNLISTED'
+          ? /^\s*(?:Không công khai|Unlisted)\b/i
+          : /^\s*(?:Công khai|Public)\b/i,
+    })
+    .first();
 
-  for (let step = 0; step < 3; step++) {
-    if (await page.locator(visRadioSelector).first().isVisible().catch(() => false)) {
-      break;
-    }
+  for (let step = 0; step < 4; step++) {
+    const nameVis = await visByName.isVisible().catch(() => false);
+    const textVis = await visByExactText.isVisible().catch(() => false);
+    if (nameVis || textVis) break;
     const nextBtn = page.locator('#next-button').first();
     if (!(await nextBtn.isVisible().catch(() => false))) break;
     await human.humanClick(page, nextBtn, { speed });
     await human.randomDelay(800, 1400);
   }
 
-  const visRadio = page.locator(visRadioSelector).first();
+  const visRadio = (await visByName.isVisible().catch(() => false)) ? visByName : visByExactText;
   if (await visRadio.isVisible().catch(() => false)) {
     await visRadio.scrollIntoViewIfNeeded().catch(() => {});
     await human.humanClick(page, visRadio, { speed });
-    await human.randomDelay(400, 700);
+    await human.randomDelay(350, 600);
+    const isChecked = await visRadio
+      .evaluate((el) => el.getAttribute('aria-checked') === 'true' || el.hasAttribute('checked'))
+      .catch(() => false);
+    if (!isChecked) {
+      await visRadio
+        .evaluate((el) => {
+          const rc = el.querySelector('#radioContainer');
+          if (rc) rc.click();
+          else el.click();
+        })
+        .catch(() => {});
+      await human.randomDelay(300, 500);
+    }
   }
 
   if (dryRun) {
