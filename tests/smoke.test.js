@@ -166,6 +166,26 @@ async function runTests() {
     undefined
   );
 
+  // Test shuffleQueuedJobs()
+  const shPosts = [1, 2, 3, 4].map((n) =>
+    db.createPost({
+      source_id: src.id,
+      external_key: `sh_key_${n}`,
+      original_text: `Bán đất Phước Hải ${n}00m2 giá ${n} tỷ`,
+      edited_text: `Bán đất Phước Hải ${n}00m2 giá ${n} tỷ`,
+    })
+  );
+  const shJobs = shPosts.map((sp) =>
+    db.createOrGetJob({ post_id: sp.id, destination_id: dest.id, final_text: sp.edited_text })
+  );
+  const origOrder = db.listJobs({ status: 'queued', limit: 20 }).map((j) => j.id);
+  assert.deepStrictEqual(origOrder, shJobs.map((j) => j.id));
+  const shRes = db.shuffleQueuedJobs();
+  assert.strictEqual(shRes.shuffledCount, 4);
+  const afterOrder = db.listJobs({ status: 'queued', limit: 20 }).map((j) => j.id);
+  assert.deepStrictEqual(afterOrder, shRes.order);
+  assert.notDeepStrictEqual(afterOrder, origOrder);
+
   db.closeDb();
   try { fs.unlinkSync(tmpDb); } catch {}
   console.log('   OK: SQLite & deduplication passed.');

@@ -168,6 +168,7 @@ function initDb(customDbPath = null) {
       destination_id INTEGER NOT NULL REFERENCES destinations(id) ON DELETE CASCADE,
       final_text TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'queued',
+      sort_order INTEGER NOT NULL DEFAULT 0,
       error_message TEXT DEFAULT '',
       attempts INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
@@ -276,6 +277,7 @@ function initDb(customDbPath = null) {
     "ALTER TABLE video_items ADD COLUMN target_page_url TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE video_items ADD COLUMN is_variant INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE video_items ADD COLUMN needs_variant INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE post_jobs ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
   ];
   for (const sql of alterStmts) {
     try {
@@ -1310,6 +1312,10 @@ function listJobs({ status = null, limit = 100 } = {}) {
     whereSql = 'WHERE j.status = ?';
     params.push(status);
   }
+  const orderSql =
+    status === 'queued'
+      ? 'ORDER BY CASE WHEN j.sort_order > 0 THEN 0 ELSE 1 END, j.sort_order ASC, j.id ASC'
+      : 'ORDER BY j.id DESC';
   const rows = getDb()
     .prepare(
       `SELECT j.*, d.name AS destination_name, d.type AS destination_type,
@@ -1318,7 +1324,7 @@ function listJobs({ status = null, limit = 100 } = {}) {
        LEFT JOIN destinations d ON j.destination_id = d.id
        LEFT JOIN posts p ON j.post_id = p.id
        ${whereSql}
-       ORDER BY j.id DESC
+       ${orderSql}
        LIMIT ?`
     )
     .all(...params, Number(limit) || 100);
@@ -1326,6 +1332,37 @@ function listJobs({ status = null, limit = 100 } = {}) {
     ...r,
     image_count: safeJsonParse(r.images_json, []).length,
   }));
+}
+
+function shuffleQueuedJobs() {
+  const d = getDb();
+  const rows = d
+    .prepare(
+      "SELECT id FROM post_jobs WHERE status = 'queued' ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order ASC, id ASC"
+    )
+    .all();
+  if (rows.length < 2) {
+    return { shuffledCount: rows.length, order: rows.map((r) => r.id) };
+  }
+  const orig = rows.map((r) => r.id);
+  const ids = [...orig];
+  for (let i = ids.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+  }
+  if (ids.every((id, idx) => id === orig[idx])) {
+    [ids[0], ids[1]] = [ids[1], ids[0]];
+  }
+  const upd = d.prepare('UPDATE post_jobs SET sort_order = ? WHERE id = ?');
+  d.exec('BEGIN');
+  try {
+    ids.forEach((id, idx) => upd.run(idx + 1, id));
+    d.exec('COMMIT');
+  } catch (err) {
+    d.exec('ROLLBACK');
+    throw err;
+  }
+  return { shuffledCount: ids.length, order: ids };
 }
 
 function getDashboardStats() {
@@ -1773,6 +1810,7 @@ module.exports = {
   listRecentTaskRuns,
   reassignJobToDestination,
   listJobs,
+  shuffleQueuedJobs,
   getDashboardStats,
   parseTimeSlots,
   listVideoItems,

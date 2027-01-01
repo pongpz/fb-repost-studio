@@ -2138,7 +2138,7 @@ async function loadQueueJobs() {
     }
 
     el.innerHTML = state.queueJobs
-      .map((j) => {
+      .map((j, idx) => {
         const timeStr = j.finished_at || j.created_at;
         const timeText = timeStr ? new Date(timeStr).toLocaleString('vi-VN') : '';
         const thumbHtml =
@@ -2165,6 +2165,7 @@ async function loadQueueJobs() {
           <div class="card post-card">
             <div class="post-meta">
               <div class="btn-row">
+                ${j.status === 'queued' ? `<span class="pill badge-muted">#${idx + 1}</span>` : ''}
                 <strong>Bài #${j.post_id}</strong>
                 <span class="pill badge-blue">→ ${esc(j.destination_name || 'Đích #' + j.destination_id)}</span>
                 ${statusBadge(j.status)}
@@ -2498,6 +2499,24 @@ async function openRunQueueModal() {
 }
 
 document.getElementById('btn-queue-run').onclick = () => openRunQueueModal();
+
+document.getElementById('btn-queue-shuffle').onclick = async () => {
+  try {
+    const r = await api('/api/jobs/shuffle', { method: 'POST' });
+    state.queueStatusFilter = 'queued';
+    document
+      .querySelectorAll('#queue-filter-pills .pill-btn')
+      .forEach((b) => b.classList.toggle('active', b.dataset.queueStatus === 'queued'));
+    await loadQueueJobs();
+    toast(
+      r.shuffledCount < 2
+        ? 'Cần ít nhất 2 bài đang chờ để tráo thứ tự.'
+        : `🔀 Đã tráo ngẫu nhiên thứ tự ${r.shuffledCount} bài đang chờ!`
+    );
+  } catch (e) {
+    toast(e.message);
+  }
+};
 
 document.getElementById('btn-queue-stop').onclick = async () => {
   await api('/api/publish/stop', { method: 'POST' });

@@ -44,15 +44,7 @@ function createApp() {
       res.json({ profiles: browserManager.listLocalChromeProfiles() });
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/accounts/import-chrome-profile', (req, res) => {
@@ -65,15 +57,7 @@ function createApp() {
       res.json(created);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.get('/api/accounts', (req, res) => {
@@ -115,15 +99,7 @@ function createApp() {
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/accounts/:id/check', async (req, res) => {
@@ -134,15 +110,7 @@ function createApp() {
       res.json(updated);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/accounts/:id/close', async (req, res) => {
@@ -166,15 +134,7 @@ function createApp() {
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/accounts/:id/fetch-groups', async (req, res) => {
@@ -188,15 +148,7 @@ function createApp() {
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.get('/api/accounts/:id/groups', (req, res) => {
@@ -265,15 +217,7 @@ function createApp() {
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/sources/scan-all', async (req, res) => {
@@ -283,15 +227,7 @@ function createApp() {
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/sources/scan-today', async (req, res) => {
@@ -301,15 +237,7 @@ function createApp() {
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   // Destinations
@@ -396,15 +324,7 @@ function createApp() {
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/posts/scan-duplicates', (req, res) => {
@@ -455,15 +375,7 @@ function createApp() {
       res.json({ ok: true, affectedCount, action });
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/posts/scan-watermarks', async (req, res) => {
@@ -561,15 +473,7 @@ function createApp() {
       });
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.get('/api/posts/:id/image/:idx', (req, res) => {
@@ -787,15 +691,7 @@ function createApp() {
       res.status(400).json({ error: 'Hành động hàng loạt không hợp lệ.' });
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.put('/api/posts/:id', (req, res) => {
@@ -861,15 +757,7 @@ function createApp() {
       res.json({ updatedCount, updatedQueuedJobs, scope });
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/posts/:id/rewrite', async (req, res) => {
@@ -887,15 +775,7 @@ function createApp() {
       res.json(updated);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/posts/:id/enqueue', async (req, res) => {
@@ -945,15 +825,7 @@ function createApp() {
       res.json({ jobs });
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   // Jobs
@@ -961,6 +833,20 @@ function createApp() {
     const status = req.query.status || 'all';
     const limit = Number(req.query.limit) || 100;
     res.json(db.listJobs({ status, limit }));
+  });
+
+  app.post('/api/jobs/shuffle', (req, res) => {
+    try {
+      const result = db.shuffleQueuedJobs();
+      db.addLog(
+        'info',
+        'queue',
+        `🔀 Đã tráo ngẫu nhiên thứ tự ${result.shuffledCount} bài đang chờ trong hàng đợi.`
+      );
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
   });
 
   app.post('/api/jobs/:id/run', async (req, res) => {
@@ -972,15 +858,7 @@ function createApp() {
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/jobs/:id/retry', async (req, res) => {
@@ -1005,15 +883,7 @@ function createApp() {
       res.json(updated);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.delete('/api/jobs', (req, res) => {
@@ -1091,15 +961,7 @@ function createApp() {
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   // Publish Config & Batch Runner
@@ -1198,15 +1060,7 @@ function createApp() {
       res.json({ groups: resolved });
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   // Settings
@@ -1230,15 +1084,7 @@ function createApp() {
       res.json({ result });
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   // Logs
@@ -1273,15 +1119,7 @@ function createApp() {
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/update/apply', async (req, res) => {
@@ -1291,15 +1129,7 @@ function createApp() {
       updater.scheduleSelfRestart();
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   // Daily Video Scheduler (TikTok + Facebook Reels)
@@ -1527,15 +1357,7 @@ function createApp() {
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/videos/open-youtube-login', async (req, res) => {
@@ -1546,15 +1368,7 @@ function createApp() {
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   let spreadInProgress = false;
@@ -1749,15 +1563,7 @@ function createApp() {
       });
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.post('/api/videos/:id/rewrite-caption', async (req, res) => {
@@ -1774,15 +1580,7 @@ function createApp() {
       res.json(updated);
     } catch (err) {
       res.status(500).json({ error: err.message });
-    } finally {
-      spreadInProgress = false;
     }
-  });
-
-  app.post('/api/videos/clear-spread', (req, res) => {
-    const deleted = db.clearSpreadVideoItems();
-    db.addLog('info', 'video', `🧹 Đã xóa ${deleted} lịch rải phụ (giữ nguyên video gốc).`);
-    res.json({ ok: true, deleted });
   });
 
   app.get('/api/videos/:id/thumbnail', (req, res) => {

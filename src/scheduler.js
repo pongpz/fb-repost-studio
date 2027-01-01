@@ -695,7 +695,6 @@ async function runVideoItemNow(videoId, { dryRun = false } = {}) {
 async function runQueueNow() {
   const queued = db
     .listJobs({ status: 'queued', limit: 50 })
-    .reverse()
     .filter((j) => !reservedJobIds.has(j.id));
   if (queued.length === 0) {
     return { processed: 0, success: 0 };
@@ -748,7 +747,7 @@ async function tick() {
     }
   }
 
-  const queued = db.listJobs({ status: 'queued', limit: 20 }).reverse();
+  const queued = db.listJobs({ status: 'queued', limit: 20 });
   const eligible = queued.find((j) =>
     isDestinationReady(db.getDestinationById(j.destination_id))
   );
@@ -1102,7 +1101,6 @@ function startQueueRun({
         .filter((j) => j && j.status === 'queued' && !reservedJobIds.has(j.id))
     : db
         .listJobs({ status: 'queued', limit: 200 })
-        .reverse()
         .filter((j) => !reservedJobIds.has(j.id));
 
   if (queued.length === 0) {
@@ -1194,7 +1192,6 @@ function startMultiAccountQueueRun({
 
   const available = db
     .listJobs({ status: 'queued', limit: 200 })
-    .reverse()
     .filter((j) => !reservedJobIds.has(j.id));
   if (available.length === 0) {
     throw new Error('Không còn bài nào đang chờ (chưa được xếp lịch) trong hàng đợi.');
@@ -1481,7 +1478,6 @@ function startRoundRobinQueueRun({
 
   const available = db
     .listJobs({ status: 'queued', limit: 300 })
-    .reverse()
     .filter((j) => !reservedJobIds.has(j.id));
   if (available.length === 0) {
     throw new Error('Không còn bài nào đang chờ (chưa được xếp lịch) trong hàng đợi.');
